@@ -93,9 +93,11 @@ RUN --mount=type=cache,target=/root/.cache/uv,id=uv-${TARGETPLATFORM} \
 # Stage 3: runtime
 FROM python:3.13-slim-trixie
 
+# git: GitAccessor clones a repo when its GitHub/GitLab ZIP download fails.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    git \
     libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
 

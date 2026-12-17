@@ -33,6 +33,9 @@ from openviking_cli.utils.logger import get_logger
 
 from .base import DataAccessor, LocalResource, SourceType
 
+# One git command (a clone or fetch) may take this long before it is killed.
+GIT_COMMAND_TIMEOUT_SECONDS = 1800
+
 logger = get_logger(__name__)
 
 
@@ -347,7 +350,15 @@ class GitAccessor(DataAccessor):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await proc.communicate()
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), GIT_COMMAND_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise RuntimeError(
+                f"Git command timed out after {GIT_COMMAND_TIMEOUT_SECONDS} s: "
+                f"git {' '.join(args[1:2])}."
+            )
         if proc.returncode != 0:
             error_msg = stderr.decode().strip()
             user_msg = "Git command failed."
@@ -403,12 +414,17 @@ class GitAccessor(DataAccessor):
         # Host-scoped auth via env (never argv, never persisted to .git/config).
         clone_env = git_config_env(url, git_auth_token) if git_auth_token else None
 
+        # Fetch only the URL that ensure_public_remote_target checked: no submodules
+        # (their URLs come from the repo) and no redirects. --config persists into the
+        # clone, so the commit fetches below inherit it. GitHub/GitLab ZIPs carry no
+        # submodules either.
         clone_args = [
             "git",
             "clone",
             "--depth",
             "1",
-            "--recursive",
+            "--config",
+            "http.followRedirects=false",
         ]
         if branch and not commit:
             clone_args.extend(["--branch", branch])
