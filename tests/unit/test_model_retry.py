@@ -11,6 +11,7 @@ from openviking.utils.model_retry import (
     ERROR_CLASS_TRANSIENT,
     classify_api_error,
     is_auth_api_error,
+    is_out_of_tokens_api_error,
     is_quota_exceeded_api_error,
     retry_async,
     retry_sync,
@@ -175,3 +176,30 @@ def test_is_auth_api_error_matches_credential_failures(message):
 )
 def test_is_auth_api_error_ignores_other_errors(message):
     assert is_auth_api_error(RuntimeError(message)) is False
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Free plan: its own indexing pool is empty.
+        "Error code: 402 - {'code': 'NO_INDEXING_TOKENS', 'message': "
+        '"no_indexing_tokens: You\'ve used all your free indexing tokens"}',
+        # Paid plan: standard, advanced and purchased tokens are all gone.
+        "Error code: 402 - {'code': 'NO_BASIC_TOKENS', 'params': "
+        "{'message': \"You've have no standard tokens left\"}}",
+    ],
+)
+def test_out_of_tokens_belongs_to_one_caller_not_the_provider(message):
+    """It must not classify as permanent or quota_exceeded: either would trip the
+    shared circuit breaker, pausing every project because one user ran out."""
+    error = RuntimeError(message)
+    assert is_out_of_tokens_api_error(error) is True
+    assert classify_api_error(error) not in (ERROR_CLASS_PERMANENT, ERROR_CLASS_QUOTA_EXCEEDED)
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Error code: 429 - TooManyRequests", "Error code: 401 - unauthorized", "used 1402 tokens"],
+)
+def test_out_of_indexing_tokens_ignores_other_errors(message):
+    assert is_out_of_tokens_api_error(RuntimeError(message)) is False
