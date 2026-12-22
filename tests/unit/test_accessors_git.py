@@ -323,6 +323,42 @@ class TestGitAccessor:
             res.cleanup()
 
     @pytest.mark.asyncio
+    async def test_git_clone_fetches_only_the_checked_url(
+        self, accessor: GitAccessor, tmp_path, monkeypatch
+    ) -> None:
+        """Only the repo URL passes ensure_public_remote_target, so the clone must not
+        reach other hosts: no submodules (their URLs come from the repo) and no
+        redirects. --config persists into the clone, so later fetches inherit it."""
+        captured: dict = {}
+
+        async def _fake_run_git(args, cwd=None, env=None):
+            captured.setdefault("args", args)
+            return ""
+
+        monkeypatch.setattr(accessor, "_run_git", _fake_run_git)
+
+        await accessor._git_clone("https://bitbucket.org/o/r", str(tmp_path))
+
+        args = captured["args"]
+        assert "--recursive" not in args
+        assert args[args.index("--config") + 1] == "http.followRedirects=false"
+
+    @pytest.mark.asyncio
+    async def test_run_git_kills_a_command_that_outlives_the_timeout(
+        self, accessor: GitAccessor, monkeypatch
+    ) -> None:
+        import sys
+        import time
+
+        from openviking.parse.accessors import git_accessor
+
+        monkeypatch.setattr(git_accessor, "GIT_COMMAND_TIMEOUT_SECONDS", 0.2)
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="timed out"):
+            await accessor._run_git([sys.executable, "-c", "import time; time.sleep(30)"])
+        assert time.monotonic() - started < 5
+
+    @pytest.mark.asyncio
     async def test_git_clone_without_token_passes_no_git_config_env(
         self, accessor: GitAccessor, tmp_path, monkeypatch
     ) -> None:
