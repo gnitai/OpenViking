@@ -7,6 +7,7 @@ In prod a bad LLM-gateway token made every one of a 676-file repo's summaries
 401, the run still "completed" with empty semantics and 676 embeddings, and
 because nothing usable was cached the next write repeated all of it."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -105,9 +106,9 @@ class _RecordingTracker:
         self.registered.append(kwargs)
 
 
-def _executor(monkeypatch, processor):
+def _executor(monkeypatch, processor, tree=TREE, max_concurrent_llm=1):
     _mock_transaction_layer(monkeypatch)
-    fake_fs = _FakeVikingFS(TREE)
+    fake_fs = _FakeVikingFS(tree)
     tracker = _RecordingTracker()
     monkeypatch.setattr("openviking.storage.queuefs.semantic_dag.get_viking_fs", lambda: fake_fs)
     monkeypatch.setattr(
@@ -118,7 +119,7 @@ def _executor(monkeypatch, processor):
     executor = SemanticDagExecutor(
         processor=processor,
         context_type="resource",
-        max_concurrent_llm=1,
+        max_concurrent_llm=max_concurrent_llm,
         ctx=ctx,
     )
     return executor, fake_fs, tracker
@@ -167,3 +168,51 @@ async def test_non_auth_permanent_error_still_degrades_per_file(monkeypatch):
     assert processor.summary_calls == 3
     assert processor.overview_calls == 2
     assert len(tracker.registered) == 1
+
+
+class _QueueingProcessor(_FailingProcessor):
+    """Waits for its LLM slot like the real one: every file is already past the
+    DAG's own checks and queued on ``llm_sem`` when the first error comes back."""
+
+    async def _generate_single_file_summary(self, file_path, llm_sem=None, ctx=None):
+        async with llm_sem:
+            self.summary_calls += 1
+            await asyncio.sleep(0)
+            raise self._error
+
+
+FLAT_TREE = {ROOT: [{"name": f"f{i}.py", "isDir": False} for i in range(50)]}
+OUT_OF_TOKENS = RuntimeError(
+    "Error code: 402 - {'code': 'NO_INDEXING_TOKENS', 'message': "
+    '"no_indexing_tokens: You\'ve used all your free indexing tokens"}'
+)
+
+
+@pytest.mark.asyncio
+async def test_out_of_indexing_tokens_stops_llm_calls_but_still_embeds_every_file(monkeypatch):
+    """Embedding is not charged to the user's indexing tokens, so the files stay
+    searchable from their own text; only the refused summary calls stop."""
+    processor = _QueueingProcessor(OUT_OF_TOKENS)
+    executor, _, tracker = _executor(monkeypatch, processor, FLAT_TREE, max_concurrent_llm=2)
+
+    await executor.run(ROOT)
+    # ``run`` starts the embedding tasks and returns without awaiting them.
+    await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
+
+    assert processor.summary_calls <= 2
+    assert processor.overview_calls == 0
+    assert set(processor.vectorized) == {ROOT, *(f"{ROOT}/f{i}.py" for i in range(50))}
+    assert len(tracker.registered) == 1
+
+
+@pytest.mark.asyncio
+async def test_auth_error_stops_files_already_queued_for_the_llm(monkeypatch):
+    processor = _QueueingProcessor(RuntimeError("Error code: 401 - unauthorized"))
+    executor, _, tracker = _executor(monkeypatch, processor, FLAT_TREE, max_concurrent_llm=2)
+
+    with pytest.raises(SemanticRunAborted, match="401"):
+        await executor.run(ROOT)
+
+    assert processor.summary_calls <= 2
+    assert processor.vectorized == []
+    assert tracker.registered == []

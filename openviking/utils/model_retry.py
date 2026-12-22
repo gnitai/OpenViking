@@ -55,6 +55,12 @@ AUTH_API_ERROR_PATTERNS = (
     "accountoverdue",
 )
 
+# The Workik LLM gateway's 402 for an indexing call when the user has no tokens
+# left: NO_INDEXING_TOKENS on a free plan, NO_BASIC_TOKENS on a paid one. Kept out
+# of classify_api_error on purpose: permanent and quota_exceeded both trip the
+# shared circuit breaker, so one user running out would pause every project.
+OUT_OF_TOKENS_API_ERROR_PATTERNS = ("no_indexing_tokens", "no_basic_tokens")
+
 QUOTA_EXCEEDED_PATTERNS = (
     "quotaexceeded",  # also 429
     "quota limit",
@@ -131,21 +137,29 @@ def is_quota_exceeded_api_error(error: Exception) -> bool:
     return classify_api_error(error) == ERROR_CLASS_QUOTA_EXCEEDED
 
 
+def _matches_any(error: Exception, patterns: tuple[str, ...]) -> bool:
+    texts = [str(error)]
+    if error.__cause__ is not None:
+        texts.append(str(error.__cause__))
+    return any(pattern in text.lower() for text in texts for pattern in patterns)
+
+
 def is_auth_api_error(error: Exception) -> bool:
     """True for credential/entitlement failures (401/403/unauthorized/...).
 
     These are permanent for every subsequent call made with the same
     credentials, so callers may abort a batch on the first one.
     """
-    texts = [str(error)]
-    if error.__cause__ is not None:
-        texts.append(str(error.__cause__))
-    for text in texts:
-        text_lower = text.lower()
-        for pattern in AUTH_API_ERROR_PATTERNS:
-            if pattern in text_lower:
-                return True
-    return False
+    return _matches_any(error, AUTH_API_ERROR_PATTERNS)
+
+
+def is_out_of_tokens_api_error(error: Exception) -> bool:
+    """True when the calling user has no tokens left to index with.
+
+    Every later LLM call for the same user is refused too, so callers may stop
+    making them. Embedding is not charged to the user and still works.
+    """
+    return _matches_any(error, OUT_OF_TOKENS_API_ERROR_PATTERNS)
 
 
 def is_retryable_api_error(error: Exception) -> bool:

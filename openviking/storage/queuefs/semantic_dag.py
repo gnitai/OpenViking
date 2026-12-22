@@ -12,7 +12,7 @@ from openviking.storage.queuefs.semantic_sidecar import write_semantic_sidecars
 from openviking.storage.transaction import NO_LOCK, LockLease, get_lock_manager
 from openviking.storage.viking_fs import get_viking_fs
 from openviking.telemetry.request_wait_tracker import get_request_wait_tracker
-from openviking.utils.model_retry import is_auth_api_error
+from openviking.utils.model_retry import is_auth_api_error, is_out_of_tokens_api_error
 from openviking_cli.utils import VikingURI
 from openviking_cli.utils.logger import get_logger
 
@@ -29,6 +29,28 @@ class SemanticRunAborted(Exception):
     def __init__(self, cause: Exception) -> None:
         super().__init__(f"semantic run aborted on auth error: {cause}")
         self.cause = cause
+
+
+class _LLMCallSkipped(Exception):
+    """The run stopped calling the LLM while this call was waiting for its slot."""
+
+
+class _StoppableSemaphore(asyncio.Semaphore):
+    """The run's LLM slots. Every file task starts at once and then waits here, so
+    this is the only place a stop reaches files that are already queued.
+
+    ponytail: media summaries swallow their own errors, so they never set
+    ``stopped``; a folder of only images still asks once per image."""
+
+    stopped = False
+
+    async def acquire(self) -> bool:
+        await super().acquire()
+        if self.stopped:
+            self.release()
+            raise _LLMCallSkipped()
+        return True
+
 
 # Session-internal files that should never be summarized by the semantic pipeline.
 # These are canonical archives (e.g. session transcripts) whose content provides
@@ -130,7 +152,7 @@ class SemanticDagExecutor:
         self._changed_paths = {
             path for key in ("added", "modified", "deleted") for path in self._changes.get(key, [])
         }
-        self._llm_sem = asyncio.Semaphore(max_concurrent_llm)
+        self._llm_sem = _StoppableSemaphore(max_concurrent_llm)
         # Bound how many directories flush their sidecars to storage at once.
         # Locks are now cheap (temp-tree pre-acquire), so all sibling dirs would
         # otherwise burst their writes concurrently and throttle S3 Express.
@@ -551,8 +573,19 @@ class SemanticDagExecutor:
                 summary_dict = await self._processor._generate_single_file_summary(
                     file_path, llm_sem=self._llm_sem, ctx=self._ctx
                 )
+        except _LLMCallSkipped:
+            need_vectorize = self._fatal_error is None
+            summary_dict = {"name": file_name, "summary": ""}
         except Exception as e:
-            if is_auth_api_error(e):
+            if is_out_of_tokens_api_error(e):
+                if not self._llm_sem.stopped:
+                    self._llm_sem.stopped = True
+                    logger.warning(
+                        f"Out of indexing tokens at {file_path}; embedding the rest of "
+                        f"{self._root_uri} without summaries: {e}"
+                    )
+            elif is_auth_api_error(e):
+                self._llm_sem.stopped = True
                 if self._fatal_error is None:
                     self._fatal_error = e
                     logger.error(
@@ -751,9 +784,15 @@ class SemanticDagExecutor:
                     )
                 children_ms = (time.monotonic() - _t) * 1000
                 _t = time.monotonic()
-                async with self._llm_sem:
-                    overview = await self._processor._generate_overview(
-                        dir_uri, file_summaries, children_abstracts
+                try:
+                    async with self._llm_sem:
+                        overview = await self._processor._generate_overview(
+                            dir_uri, file_summaries, children_abstracts
+                        )
+                except _LLMCallSkipped:
+                    # What _generate_overview returns when its own call fails.
+                    overview = (
+                        f"# {dir_uri.split('/')[-1]}\n\n[Directory overview is not generated]"
                     )
                 llm_ms = (time.monotonic() - _t) * 1000
                 abstract = self._processor._extract_abstract_from_overview(overview)
