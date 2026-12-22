@@ -505,6 +505,7 @@ class ResourceService:
         wait: bool = False,
         timeout: Optional[float] = None,
         allow_local_path_resolution: bool = True,
+        extract_privacy: bool = True,
     ) -> Dict[str, Any]:
         """Add skill to OpenViking.
 
@@ -512,6 +513,7 @@ class ResourceService:
             data: Skill data (directory path, file path, string, or dict)
             wait: Whether to wait for vectorization to complete
             timeout: Wait timeout in seconds
+            extract_privacy: Whether to move private values into the skill's privacy config
 
         Returns:
             Processing result
@@ -529,6 +531,7 @@ class ResourceService:
                 viking_fs=self._viking_fs,
                 ctx=ctx,
                 allow_local_path_resolution=allow_local_path_resolution,
+                extract_privacy=extract_privacy,
             )
             if isinstance(result, dict) and "root_uri" not in result and result.get("uri"):
                 result["root_uri"] = result["uri"]

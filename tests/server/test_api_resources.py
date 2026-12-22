@@ -225,6 +225,98 @@ async def test_add_skill_empty_dict_returns_invalid_argument(client: httpx.Async
     assert "name" in body["error"]["message"]
 
 
+def _capture_add_skill(service, monkeypatch) -> list[dict]:
+    calls: list[dict] = []
+
+    async def fake_add_skill(**kwargs):
+        calls.append(kwargs)
+        return {"status": "success", "root_uri": "wfs://agent/skills/demo-skill"}
+
+    monkeypatch.setattr(service.resources, "add_skill", fake_add_skill)
+    return calls
+
+
+async def test_add_skill_forwards_extract_privacy_for_inline_data(
+    client: httpx.AsyncClient, service, monkeypatch
+):
+    calls = _capture_add_skill(service, monkeypatch)
+
+    resp = await client.post(
+        "/api/v1/skills",
+        json={"data": {"name": "demo-skill"}, "extract_privacy": False},
+    )
+
+    assert resp.status_code == 200
+    assert calls[0]["extract_privacy"] is False
+
+
+async def test_add_skill_forwards_extract_privacy_for_temp_file(
+    client: httpx.AsyncClient, service, monkeypatch, upload_temp_dir
+):
+    calls = _capture_add_skill(service, monkeypatch)
+    upload_resp = await client.post(
+        "/api/v1/resources/temp_upload",
+        files={"file": ("SKILL.md", b"---\nname: demo-skill\n---\n", "text/markdown")},
+    )
+
+    resp = await client.post(
+        "/api/v1/skills",
+        json={
+            "temp_file_id": upload_resp.json()["result"]["temp_file_id"],
+            "extract_privacy": False,
+        },
+    )
+
+    assert resp.status_code == 200
+    assert calls[0]["extract_privacy"] is False
+
+
+async def test_add_skill_extracts_privacy_by_default(
+    client: httpx.AsyncClient, service, monkeypatch
+):
+    calls = _capture_add_skill(service, monkeypatch)
+
+    resp = await client.post("/api/v1/skills", json={"data": {"name": "demo-skill"}})
+
+    assert resp.status_code == 200
+    assert calls[0]["extract_privacy"] is True
+
+
+async def test_add_skill_rejects_unknown_field(client: httpx.AsyncClient, service, monkeypatch):
+    calls = _capture_add_skill(service, monkeypatch)
+
+    resp = await client.post(
+        "/api/v1/skills",
+        json={"data": {"name": "demo-skill"}, "extract_privcy": False},
+    )
+
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "INVALID_ARGUMENT"
+    assert "extract_privcy" in resp.json()["error"]["message"]
+    assert calls == []
+
+
+async def test_add_skill_extract_privacy_false_stores_no_placeholders(
+    client: httpx.AsyncClient, service
+):
+    content = 'api_key: "secret-xyz"\nbase_url: "https://example.com"'
+
+    resp = await client.post(
+        "/api/v1/skills",
+        json={
+            "data": {"name": "demo-skill", "description": "Demo", "content": content},
+            "extract_privacy": False,
+        },
+    )
+    assert resp.status_code == 200
+
+    download = await client.get(
+        "/api/v1/content/download", params={"uri": "wfs://agent/skills/demo-skill/SKILL.md"}
+    )
+    assert download.status_code == 200
+    assert download.text.endswith(content)
+
+
 async def test_add_resource_with_summary_only_telemetry(
     client: httpx.AsyncClient,
     sample_markdown_file,

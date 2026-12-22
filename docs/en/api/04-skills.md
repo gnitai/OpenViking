@@ -172,6 +172,7 @@ Skills are a special type of resource that define actions or tools agents can pe
 | temp_file_id | str | No | - | Temporary upload file ID (from `temp_upload`). Mutually exclusive with `data` |
 | wait | bool | No | False | Wait for skill processing to complete |
 | timeout | float | No | None | Timeout in seconds, only effective when `wait=true` |
+| extract_privacy | bool | No | True | Whether to move private values found in the skill content into its privacy config and leave placeholders. With `false`, no extraction call is made and the content is stored without placeholders. A privacy config already stored under that skill name is left as is, and reads keep applying it; clearing it is up to the caller |
 | telemetry | TelemetryRequest | No | False | Whether to return telemetry data |
 
 **Additional Notes**:

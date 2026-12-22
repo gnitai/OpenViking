@@ -117,6 +117,8 @@ class AddSkillRequest(BaseModel):
         temp_file_id: Temporary upload id returned by /api/v1/resources/temp_upload.
         wait: Whether to wait for skill processing to complete.
         timeout: Timeout in seconds when wait=True.
+        extract_privacy: Whether to move private values found in the skill content into
+            the skill's privacy config, leaving placeholders. Default is True.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -125,6 +127,7 @@ class AddSkillRequest(BaseModel):
     temp_file_id: Optional[str] = None
     wait: bool = False
     timeout: Optional[float] = None
+    extract_privacy: bool = True
     telemetry: TelemetryRequest = False
 
     @model_validator(mode="after")
@@ -335,6 +338,7 @@ async def add_skill(
                 wait=request.wait,
                 timeout=request.timeout,
                 allow_local_path_resolution=allow_local_path_resolution,
+                extract_privacy=request.extract_privacy,
             )
         except Exception:
             if resolved and store:
