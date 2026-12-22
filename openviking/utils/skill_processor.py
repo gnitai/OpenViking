@@ -65,6 +65,7 @@ class SkillProcessor:
         viking_fs: VikingFS,
         ctx: RequestContext,
         allow_local_path_resolution: bool = True,
+        extract_privacy: bool = True,
     ) -> Dict[str, Any]:
         """
         Process and store a skill.
@@ -73,6 +74,7 @@ class SkillProcessor:
             data: Skill data (directory path, file path, string, or dict)
             viking_fs: VikingFS instance for storage
             user: Username for context
+            extract_privacy: Whether to move private values into the skill's privacy config
 
         Returns:
             Processing result with status and metadata
@@ -94,7 +96,8 @@ class SkillProcessor:
             "skill.parse.duration_ms", round((time.perf_counter() - parse_start) * 1000, 3)
         )
 
-        skill_dict = await self.sanitize_skill_privacy(skill_dict, ctx)
+        if extract_privacy:
+            skill_dict = await self.sanitize_skill_privacy(skill_dict, ctx)
         skill_abstract = self._build_skill_abstract(skill_dict)
 
         context = Context(

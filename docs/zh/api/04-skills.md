@@ -172,6 +172,7 @@ This tool wraps the MCP tool `search-web`. Call this when the user needs functio
 | temp_file_id | string | 否 | - | 临时上传文件 ID（通过 `temp_upload` 获取）。与 `data` 二选一 |
 | wait | bool | 否 | False | 是否等待技能处理完成 |
 | timeout | float | 否 | None | 超时时间（秒），仅 `wait=True` 时生效 |
+| extract_privacy | bool | 否 | True | 是否将技能内容中的隐私值提取到该技能的隐私配置中，并在原处保留占位符。设为 `false` 时不发起提取调用，存储的内容不含占位符。该技能名下已有的隐私配置保持不变，读取时仍会生效，需由调用方自行清除 |
 | telemetry | TelemetryRequest | 否 | False | 是否返回遥测数据 |
 
 **补充说明**：
