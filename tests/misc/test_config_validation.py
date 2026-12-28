@@ -97,6 +97,46 @@ def test_agfs_s3_normalize_encoding_chars_is_forwarded_to_ragfs_plugin_config():
         print(f"   Fail: {e}")
 
 
+def _express_config(**keys):
+    return AGFSConfig(
+        path="/tmp/ov-test",
+        backend="s3",
+        s3=S3Config(
+            bucket="my-bucket--use1-az4--x-s3",
+            region="us-east-1",
+            express=True,
+            availability_zone_id="use1-az4",
+            **keys,
+        ),
+    )
+
+
+@pytest.mark.parametrize("keys", [{}, {"access_key": "", "secret_key": ""}])
+def test_agfs_s3_without_keys_leaves_sign_in_to_the_aws_sdk(keys):
+    plugins = _generate_plugin_config(_express_config(**keys), Path("/tmp/ov-test"))
+
+    # A None here would reach the Rust client as the text "None" and be used as a key.
+    assert "access_key_id" not in plugins["s3fs"]["config"]
+    assert "secret_access_key" not in plugins["s3fs"]["config"]
+
+
+def test_agfs_s3_keys_are_forwarded_to_ragfs_plugin_config():
+    config = _express_config(access_key="fake-access-key", secret_key="fake-secret-key")
+
+    plugins = _generate_plugin_config(config, Path("/tmp/ov-test"))
+
+    assert plugins["s3fs"]["config"]["access_key_id"] == "fake-access-key"
+    assert plugins["s3fs"]["config"]["secret_access_key"] == "fake-secret-key"
+
+
+@pytest.mark.parametrize(
+    "given, missing", [("access_key", "secret_key"), ("secret_key", "access_key")]
+)
+def test_agfs_s3_half_a_key_is_refused(given, missing):
+    with pytest.raises(ValueError, match=missing):
+        _express_config(**{given: "fake"})
+
+
 def test_agfs_queuefs_defaults_to_sqlite_backend():
     config = AGFSConfig(path="/tmp/ov-test", backend="local")
 

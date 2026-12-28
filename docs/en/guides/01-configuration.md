@@ -959,7 +959,7 @@ Legacy compatibility example:
 |-----------|------|-------------|---------|
 | `bucket` | str | S3 bucket name | null |
 | `region` | str | AWS region where the bucket is located (e.g., us-east-1, cn-beijing) | null |
-| `access_key` | str | S3 access key ID | null |
+| `access_key` | str | S3 access key ID. Leave out together with `secret_key` to use the AWS SDK's default credentials: environment variables, AWS profiles, or the container's or instance's IAM role | null |
 | `secret_key` | str | S3 secret access key corresponding to the access key ID | null |
 | `endpoint` | str | Custom S3 endpoint, required for S3-compatible services like MinIO or LocalStack. Accepts a full URL (`https://...` or `http://...`) or a bare hostname; bare hostnames are auto-prefixed with `https://` or `http://` based on `use_ssl` | null |
 | `prefix` | str | Optional key prefix for namespace isolation | "" |

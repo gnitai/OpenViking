@@ -30,7 +30,8 @@ class S3Config(BaseModel):
 
     access_key: Optional[str] = Field(
         default=None,
-        description="S3 access key ID. If not provided, RAGFS may attempt to use environment variables or IAM roles.",
+        description="S3 access key ID. Leave out together with 'secret_key' to sign in the way the AWS SDK does by "
+        "default: environment variables, AWS profiles, or the container's or instance's IAM role.",
     )
 
     secret_key: Optional[str] = Field(
@@ -98,9 +99,10 @@ class S3Config(BaseModel):
             missing.append("bucket")
         if not self.region:
             missing.append("region")
-        if not self.access_key:
+        # Neither key: the AWS SDK finds credentials itself, for example the container's IAM role.
+        if self.secret_key and not self.access_key:
             missing.append("access_key")
-        if not self.secret_key:
+        if self.access_key and not self.secret_key:
             missing.append("secret_key")
         # Express derives the zonal endpoint from the bucket-name suffix; the
         # standard `endpoint` field is required for everything else.
