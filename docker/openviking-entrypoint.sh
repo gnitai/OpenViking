@@ -3,7 +3,9 @@ set -eu
 
 SERVER_URL="http://127.0.0.1:1933"
 SERVER_HEALTH_URL="${SERVER_URL}/health"
-WITH_BOT="${OPENVIKING_WITH_BOT:-1}"
+# Bot is off by default: the main image ships without the bot extra. Opt in with
+# --with-bot or OPENVIKING_WITH_BOT=1 (and an image built with the bot extra).
+WITH_BOT="${OPENVIKING_WITH_BOT:-0}"
 HEALTH_MAX_ATTEMPTS="${OPENVIKING_HEALTH_MAX_ATTEMPTS:-120}"
 CONFIG_FILE="${OPENVIKING_CONFIG_FILE:-/app/.openviking/ov.conf}"
 PENDING_HEALTH_SCRIPT="/usr/local/bin/openviking-pending-health"
