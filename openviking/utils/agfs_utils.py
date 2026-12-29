@@ -109,14 +109,17 @@ def _generate_plugin_config(agfs_config: Any, data_path: Path) -> Dict[str, Any]
         s3_plugin_config = {
             "bucket": s3_config.bucket,
             "region": s3_config.region,
-            "access_key_id": s3_config.access_key,
-            "secret_access_key": s3_config.secret_key,
             "prefix": s3_config.prefix,
             "directory_marker_mode": s3_config.directory_marker_mode.value
             if hasattr(s3_config.directory_marker_mode, "value")
             else s3_config.directory_marker_mode,
             "normalize_encoding_chars": s3_config.normalize_encoding_chars,
         }
+
+        # Left out when unset: the binding turns None into the text "None".
+        if s3_config.access_key:
+            s3_plugin_config["access_key_id"] = s3_config.access_key
+            s3_plugin_config["secret_access_key"] = s3_config.secret_key
 
         if getattr(s3_config, "express", False):
             # S3 Express One Zone: SDK derives the zonal endpoint from the

@@ -4,6 +4,7 @@
 //! Supports AWS S3 and S3-compatible services (MinIO, LocalStack, TOS).
 
 use crate::core::{ConfigValue, Error, Result};
+use aws_config::default_provider::credentials::DefaultCredentialsChain;
 use aws_sdk_s3::config::retry::RetryConfig;
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
 use aws_sdk_s3::primitives::ByteStream;
@@ -388,7 +389,7 @@ impl S3Client {
         // policy for the bursty parallel rename/head traffic on S3 Express.
         let mut s3_config_builder = aws_sdk_s3::Config::builder()
             .behavior_version(BehaviorVersion::latest())
-            .region(Region::new(region))
+            .region(Region::new(region.clone()))
             .retry_config(RetryConfig::adaptive().with_max_attempts(max_retry_attempts));
 
         if !is_express {
@@ -398,11 +399,19 @@ impl S3Client {
             }
         }
 
-        // Set credentials if provided, otherwise SDK uses default chain
-        if let (Some(ak), Some(sk)) = (access_key, secret_key) {
-            let creds = Credentials::new(ak, sk, None, None, "ragfs-s3fs");
-            s3_config_builder = s3_config_builder.credentials_provider(creds);
-        }
+        // A config built by hand has no credentials of its own: without a provider the SDK
+        // sends unsigned requests. The default chain covers the environment, AWS profiles and
+        // container or instance roles, and renews a role's credentials when they expire.
+        s3_config_builder = match (access_key, secret_key) {
+            (Some(ak), Some(sk)) => s3_config_builder
+                .credentials_provider(Credentials::new(ak, sk, None, None, "ragfs-s3fs")),
+            _ => s3_config_builder.credentials_provider(
+                DefaultCredentialsChain::builder()
+                    .region(Region::new(region))
+                    .build()
+                    .await,
+            ),
+        };
 
         let s3_config = s3_config_builder.build();
         let client = Client::from_conf(s3_config);

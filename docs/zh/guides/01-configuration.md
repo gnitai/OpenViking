@@ -929,7 +929,7 @@ RAGFS 默认使用 Rust binding 模式，通过 Rust 实现直接访问文件系
 |------|------|------|--------|
 | `bucket` | str | S3 存储桶名称 | null |
 | `region` | str | 存储桶所在的 AWS 区域（例如 us-east-1, cn-beijing） | null |
-| `access_key` | str | S3 访问密钥 ID | null |
+| `access_key` | str | S3 访问密钥 ID。与 `secret_key` 一起省略时，使用 AWS SDK 的默认凭证：环境变量、AWS profile，或容器/实例的 IAM 角色 | null |
 | `secret_key` | str | 与访问密钥 ID 对应的 S3 秘密访问密钥 | null |
 | `endpoint` | str | 自定义 S3 端点，对于 MinIO 或 LocalStack 等 S3 兼容服务是必需的。可以填完整 URL（`https://...` 或 `http://...`），也可以只填主机名；只填主机名时会根据 `use_ssl` 自动补 `https://` 或 `http://` | null |
 | `prefix` | str | 用于命名空间隔离的可选键前缀 | "" |
