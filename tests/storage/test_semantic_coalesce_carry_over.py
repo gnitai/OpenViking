@@ -51,6 +51,7 @@ class _Harness:
 
         class _Executor:
             stale = False
+            write_failed = False
 
             def __init__(self, **kwargs):
                 self.kwargs = kwargs
@@ -118,13 +119,13 @@ async def test_finished_work_is_not_repeated(harness):
 
 
 @pytest.mark.asyncio
-async def test_save_during_a_run_keeps_the_running_files(harness):
-    # The run in progress turns stale, so it may not have written A's summary.
+async def test_save_during_a_run_does_not_repeat_the_running_files(harness):
+    # The run in progress stays valid and writes A's summary itself.
     harness.during_run = lambda: harness.save(B)
     await harness.save(A)
     await harness.work()
 
-    assert harness.changed() == [{A}, {A, B}]
+    assert harness.changed() == [{A}, {B}]
 
 
 @pytest.mark.asyncio

@@ -158,6 +158,8 @@ class SemanticDagExecutor:
         self._coalesce_key = coalesce_key
         self._coalesce_version = coalesce_version
         self._stale = False
+        # A directory kept its old overview because the new one could not be stored.
+        self.write_failed = False
         self._changed_paths = {
             path for key in ("added", "modified", "deleted") for path in self._changes.get(key, [])
         }
@@ -851,6 +853,7 @@ class SemanticDagExecutor:
                     if not wrote:
                         need_vectorize = False
             except Exception:
+                self.write_failed = True
                 logger.info(f"[SemanticDag] {dir_uri} write failed, skipping")
             sidecar_ms = (time.monotonic() - _t) * 1000
 
