@@ -583,6 +583,7 @@ Vision Language Model for semantic extraction (L0/L1 generation).
 |-----------|------|-------------|
 | `api_key` | str | API key. Optional for `openai-codex` when Codex OAuth is available, and optional for `litellm` routes that use provider-native credentials |
 | `forward_api_key` | bool | LiteLLM only. Overrides whether `api_key` is forwarded to LiteLLM. By default, OpenViking does not forward placeholder keys for native AWS/GCP routes such as `bedrock/`, `sagemaker/`, and `vertex_ai/`; set to `true` when intentionally using a LiteLLM API-key route such as Bedrock bearer-token auth |
+| `service_api_base` | str | API base URL for work that names no caller, reached with the static `api_key`. For a gateway at `api_base` that accepts only a caller's own token (OpenAI-compatible providers only) |
 | `model` | str | Model name |
 | `api_base` | str | API endpoint (optional) |
 | `thinking` | bool | Enable thinking mode for VolcEngine models (default: `false`) |
