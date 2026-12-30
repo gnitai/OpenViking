@@ -3,7 +3,7 @@
 """SemanticMsg: Semantic extraction queue message dataclass."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -50,6 +50,9 @@ class SemanticMsg:
     role: str = "root"
     # Additional flags
     skip_vectorization: bool = False
+    # False: no LLM summary per file, no directory .overview.md/.abstract.md and
+    # no ancestor refresh; files are still embedded from their own text.
+    summarize: bool = True
     telemetry_id: str = ""
     target_uri: str = ""
     lock_handoff: Optional[LockHandoffRef] = None
@@ -62,7 +65,9 @@ class SemanticMsg:
     )
     # Requesting user's W LLM-gateway JWT, carried through the durable queue
     # so the deferred VLM (L0/L1) call can authenticate and bill that user.
-    llm_auth_token: Optional[str] = None
+    # ``repr=False``: messages are logged whole, and whoever holds the token can
+    # act as that user. ``to_dict`` still has it, for the queue.
+    llm_auth_token: Optional[str] = field(default=None, repr=False)
 
     def __init__(
         self,
@@ -74,6 +79,7 @@ class SemanticMsg:
         agent_id: str = "default",
         role: str = "root",
         skip_vectorization: bool = False,
+        summarize: bool = True,
         telemetry_id: str = "",
         target_uri: str = "",
         lock_handoff: Optional[LockHandoffRef] = None,
@@ -93,6 +99,7 @@ class SemanticMsg:
         self.agent_id = agent_id
         self.role = role
         self.skip_vectorization = skip_vectorization
+        self.summarize = summarize
         self.telemetry_id = telemetry_id
         self.target_uri = target_uri
         self.lock_handoff = lock_handoff
@@ -147,6 +154,7 @@ class SemanticMsg:
             agent_id=data.get("agent_id", "default"),
             role=data.get("role", "root"),
             skip_vectorization=data.get("skip_vectorization", False),
+            summarize=data.get("summarize", True),
             telemetry_id=data.get("telemetry_id", ""),
             target_uri=data.get("target_uri", ""),
             lock_handoff=LockHandoffRef.from_value(data.get("lock_handoff")),

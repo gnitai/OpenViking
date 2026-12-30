@@ -15,7 +15,13 @@ from typing import Any, Dict, Optional, Set, Union
 from openviking_cli.utils.logger import get_logger
 
 from .embedding_queue import EmbeddingQueue
-from .named_queue import DequeueHandlerBase, EnqueueHookBase, NamedQueue, QueueStatus
+from .named_queue import (
+    MESSAGE_KEPT,
+    DequeueHandlerBase,
+    EnqueueHookBase,
+    NamedQueue,
+    QueueStatus,
+)
 from .semantic_queue import SemanticQueue
 
 logger = get_logger(__name__)
@@ -212,9 +218,10 @@ class QueueManager:
             async with sem:
                 msg_id = data.get("id", "") if isinstance(data, dict) else ""
                 try:
-                    await queue.process_dequeued(data)
+                    result = await queue.process_dequeued(data)
                     # Ack after successful processing (delete from persistent storage).
-                    await queue.ack(msg_id)
+                    if result is not MESSAGE_KEPT:
+                        await queue.ack(msg_id)
                 except Exception as e:
                     # Handler did not call report_error; decrement in_progress manually.
                     # Do NOT ack — let RecoverStale re-queue on next startup.

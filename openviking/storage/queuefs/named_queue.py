@@ -15,6 +15,10 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# Returned by a dequeue handler that keeps a message for later. The queue then
+# leaves the ack to the handler, so a restart still recovers the message.
+MESSAGE_KEPT: Dict[str, Any] = {"status": "kept"}
+
 
 @dataclass
 class QueueError:
@@ -272,6 +276,8 @@ class NamedQueue:
             if self._dequeue_handler:
                 self._on_dequeue_start()
                 data = await self._dequeue_handler.on_dequeue(data)
+            if data is MESSAGE_KEPT:
+                return None
             # Ack unconditionally after handler returns (success or handled error).
             # If on_dequeue raises, the exception propagates and ack is skipped —
             # the message will be recovered on next startup.

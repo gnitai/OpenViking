@@ -475,3 +475,25 @@ async def test_retrieval_hotness_alpha_blends_when_configured(monkeypatch):
     )
 
     assert result[0].score == pytest.approx(0.9)
+
+
+@pytest.mark.parametrize("missing", ["", "  \n", None])
+def test_reranker_never_gets_an_empty_document(monkeypatch, missing):
+    """One empty document makes the provider refuse the whole batch."""
+    client = FakeRerankClient([0.9, 0.1])
+    monkeypatch.setattr(
+        "openviking.retrieve.hierarchical_retriever.RerankClient.from_config",
+        lambda config: client,
+    )
+    retriever = HierarchicalRetriever(
+        storage=DummyStorage(), embedder=DummyEmbedder(), rerank_config=_config()
+    )
+    hits = [
+        {"uri": "wfs://resources/docs/setup.md", "abstract": missing, "_score": 0.2, "level": 2},
+        {"uri": "wfs://resources/code/a.py", "abstract": "child A", "_score": 0.8, "level": 2},
+    ]
+
+    candidates = retriever._prepare_initial_candidates("hello", hits, mode=RetrieverMode.THINKING)
+
+    assert client.calls == [("hello", ["setup.md", "child A"])]
+    assert [c["_score"] for c in candidates] == [0.9, 0.1]

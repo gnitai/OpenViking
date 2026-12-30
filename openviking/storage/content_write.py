@@ -56,6 +56,7 @@ class ContentWriteCoordinator:
         mode: str = "replace",
         wait: bool = False,
         timeout: Optional[float] = None,
+        summarize: bool = True,
     ) -> Dict[str, Any]:
         try:
             normalized_uri = canonicalize_uri(uri, ctx)
@@ -71,6 +72,7 @@ class ContentWriteCoordinator:
                 ctx=ctx,
                 wait=wait,
                 timeout=timeout,
+                summarize=summarize,
             )
 
         stat = await self._safe_stat(normalized_uri, ctx=ctx)
@@ -106,6 +108,7 @@ class ContentWriteCoordinator:
             ctx=ctx,
             written_bytes=written_bytes,
             telemetry_id=telemetry_id,
+            summarize=summarize,
         )
 
     def _build_write_result(
@@ -172,6 +175,7 @@ class ContentWriteCoordinator:
         ctx: RequestContext,
         written_bytes: int,
         telemetry_id: str,
+        summarize: bool = True,
     ) -> Dict[str, Any]:
         lock_manager = get_lock_manager()
         handle = lock_manager.create_handle()
@@ -198,6 +202,7 @@ class ContentWriteCoordinator:
                 context_type=context_type,
                 ctx=ctx,
                 change_type="added" if mode == "create" else "modified",
+                summarize=summarize,
             )
             semantic_enqueued = True
             await lock_manager.release(handle)
@@ -304,6 +309,7 @@ class ContentWriteCoordinator:
         ctx: RequestContext,
         wait: bool,
         timeout: Optional[float],
+        summarize: bool = True,
     ) -> Dict[str, Any]:
         self._validate_create_extension(uri)
 
@@ -340,6 +346,7 @@ class ContentWriteCoordinator:
             ctx=ctx,
             written_bytes=written_bytes,
             telemetry_id=telemetry_id,
+            summarize=summarize,
         )
 
     async def _write_in_place(
@@ -376,6 +383,7 @@ class ContentWriteCoordinator:
         ctx: RequestContext,
         change_type: str = "modified",
         target_uri: str = "",
+        summarize: bool = True,
     ) -> None:
         queue_manager = get_queue_manager()
         semantic_queue = queue_manager.get_queue(queue_manager.SEMANTIC, allow_create=True)
@@ -389,6 +397,7 @@ class ContentWriteCoordinator:
             agent_id=ctx.user.agent_id,
             role=ctx.role.value,
             skip_vectorization=False,
+            summarize=summarize,
             telemetry_id=telemetry.telemetry_id,
             coalesce_key=(
                 build_semantic_coalesce_key(
