@@ -19,6 +19,11 @@ from openviking_cli.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+# Overview-task branches that write no sidecars: an aborted run, and a run
+# with ``summarize=False`` (no LLM overview for content that is already a doc).
+_NO_SIDECAR_BRANCHES = ("aborted", "not_summarized")
+
+
 class SemanticRunAborted(Exception):
     """The DAG stopped early because an LLM call failed with an auth-class
     error (401/403). ``cause`` is that error. Raised out of ``run`` so the
@@ -124,6 +129,7 @@ class SemanticDagExecutor:
         is_code_repo: bool = False,
         changes: Optional[Dict[str, List[str]]] = None,
         skip_vectorization: bool = False,
+        summarize: bool = True,
         coalesce_key: str = "",
         coalesce_version: int = 0,
         write_concurrency: int = 8,
@@ -146,6 +152,9 @@ class SemanticDagExecutor:
         # with empty semantics for every file.
         self._fatal_error: Optional[Exception] = None
         self._skip_vectorization = skip_vectorization
+        # False: files are embedded from their own text with no LLM summary, and
+        # directories get no LLM overview, no sidecars and no directory vector.
+        self._summarize = summarize
         self._coalesce_key = coalesce_key
         self._coalesce_version = coalesce_version
         self._stale = False
@@ -540,6 +549,20 @@ class SemanticDagExecutor:
         except Exception:
             return None, None
 
+    async def _has_vector(self, uri: str) -> bool:
+        """Whether the vector index has a record for ``uri``. False when the
+        lookup fails, so the caller re-embeds rather than leave a file unindexed."""
+        try:
+            from openviking.server.dependencies import get_service
+
+            manager = get_service().vikingdb_manager
+            if manager is None:
+                return False
+            return await manager.fetch_by_uri(uri, ctx=self._ctx) is not None
+        except Exception as e:
+            logger.warning(f"Vector lookup failed for {uri}; re-embedding it: {e}")
+            return False
+
     async def _file_summary_task(self, parent_uri: str, file_path: str) -> None:
         """Generate file summary and notify parent completion."""
 
@@ -552,9 +575,11 @@ class SemanticDagExecutor:
         logger.info("[summary] phase=start file=%s", file_path)
         try:
             summary_dict = None
+            file_unchanged = False
             if self._incremental_update:
                 content_changed = await self._check_file_content_changed(file_path)
                 self._file_change_status[file_path] = content_changed
+                file_unchanged = not content_changed
 
                 if not content_changed:
                     summary_dict = await self._read_existing_summary(file_path)
@@ -568,6 +593,14 @@ class SemanticDagExecutor:
                 # A sibling already hit an auth error: don't burn another
                 # call that will fail the same way.
                 need_vectorize = False
+                summary_dict = {"name": file_name, "summary": ""}
+            if summary_dict is None and not self._summarize:
+                # Embedded from its own text. With no summary to show it was
+                # processed before, an unchanged file is skipped only if the
+                # index has its vector: a coalesced-away refresh or a failed
+                # embedding leaves none.
+                if file_unchanged and await self._has_vector(file_path):
+                    need_vectorize = False
                 summary_dict = {"name": file_name, "summary": ""}
             if summary_dict is None:
                 summary_dict = await self._processor._generate_single_file_summary(
@@ -763,6 +796,11 @@ class SemanticDagExecutor:
                 need_vectorize = False
                 branch = "aborted"
                 overview, abstract = "", ""
+            elif not self._summarize:
+                # No LLM overview, no .overview.md/.abstract.md, no dir vector.
+                need_vectorize = False
+                branch = "not_summarized"
+                overview, abstract = "", ""
             elif self._incremental_update:
                 _t = time.monotonic()
                 children_changed = await self._check_dir_children_changed(
@@ -797,7 +835,7 @@ class SemanticDagExecutor:
                 llm_ms = (time.monotonic() - _t) * 1000
                 abstract = self._processor._extract_abstract_from_overview(overview)
                 overview, abstract = self._processor._enforce_size_limits(overview, abstract)
-            elif branch != "aborted":
+            elif branch not in _NO_SIDECAR_BRANCHES:
                 branch = "unchanged_reread"
 
             # Write directly, protected by the outer semantic lock. Bound the
@@ -806,7 +844,7 @@ class SemanticDagExecutor:
             # spent queued on the write semaphore.
             _t = time.monotonic()
             try:
-                if branch != "aborted":
+                if branch not in _NO_SIDECAR_BRANCHES:
                     async with self._write_sem:
                         wrote = await self._write_directory_semantics(
                             dir_uri, overview, abstract, timing=sidecar_timing

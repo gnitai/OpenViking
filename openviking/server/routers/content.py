@@ -37,6 +37,10 @@ class WriteContentRequest(BaseModel):
     wait: bool = False
     timeout: float | None = None
     telemetry: TelemetryRequest = False
+    # False: store and embed the file from its own text, but skip its LLM
+    # summary, its directory's .overview.md/.abstract.md and the ancestor
+    # overview refresh. For content that is already a document.
+    summarize: bool = True
 
 
 class ReindexRequest(BaseModel):
@@ -188,6 +192,7 @@ async def write(
             mode=request.mode,
             wait=request.wait,
             timeout=request.timeout,
+            summarize=request.summarize,
         ),
     )
     return Response(

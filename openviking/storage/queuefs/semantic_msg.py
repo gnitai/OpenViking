@@ -50,6 +50,9 @@ class SemanticMsg:
     role: str = "root"
     # Additional flags
     skip_vectorization: bool = False
+    # False: no LLM summary per file, no directory .overview.md/.abstract.md and
+    # no ancestor refresh; files are still embedded from their own text.
+    summarize: bool = True
     telemetry_id: str = ""
     target_uri: str = ""
     lock_handoff: Optional[LockHandoffRef] = None
@@ -76,6 +79,7 @@ class SemanticMsg:
         agent_id: str = "default",
         role: str = "root",
         skip_vectorization: bool = False,
+        summarize: bool = True,
         telemetry_id: str = "",
         target_uri: str = "",
         lock_handoff: Optional[LockHandoffRef] = None,
@@ -95,6 +99,7 @@ class SemanticMsg:
         self.agent_id = agent_id
         self.role = role
         self.skip_vectorization = skip_vectorization
+        self.summarize = summarize
         self.telemetry_id = telemetry_id
         self.target_uri = target_uri
         self.lock_handoff = lock_handoff
@@ -149,6 +154,7 @@ class SemanticMsg:
             agent_id=data.get("agent_id", "default"),
             role=data.get("role", "root"),
             skip_vectorization=data.get("skip_vectorization", False),
+            summarize=data.get("summarize", True),
             telemetry_id=data.get("telemetry_id", ""),
             target_uri=data.get("target_uri", ""),
             lock_handoff=LockHandoffRef.from_value(data.get("lock_handoff")),

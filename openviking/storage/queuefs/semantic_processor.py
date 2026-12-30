@@ -279,6 +279,10 @@ class SemanticProcessor(DequeueHandlerBase):
     async def _enqueue_parent_refresh(self, msg: SemanticMsg, uri: str) -> None:
         if msg.context_type not in {"resource", "skill"}:
             return
+        if not msg.summarize:
+            # No directory abstract was written, so the ancestors' overviews
+            # have nothing new to roll up.
+            return
         parent = VikingURI(uri).parent
         if parent is None:
             return
@@ -460,6 +464,7 @@ class SemanticProcessor(DequeueHandlerBase):
                                 is_code_repo=msg.is_code_repo,
                                 changes=changes,
                                 skip_vectorization=msg.skip_vectorization,
+                                summarize=msg.summarize,
                                 coalesce_key=msg.coalesce_key,
                                 coalesce_version=msg.coalesce_version,
                             )
