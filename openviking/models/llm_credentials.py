@@ -24,6 +24,7 @@ import base64
 import binascii
 import contextvars
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -70,6 +71,13 @@ _LLM_CREDENTIALS: contextvars.ContextVar[Optional[LLMCredentials]] = contextvars
     "openviking_llm_credentials",
     default=None,
 )
+
+#: The caller's own ``feature:`` tag for its work, in place of the call site's.
+_LLM_FEATURE: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "openviking_llm_feature",
+    default=None,
+)
+_FEATURE_LABEL = re.compile(r"feature:[a-z0-9-]{1,64}")
 
 
 def _user_id_from_auth_token(token: Optional[str]) -> Optional[str]:
@@ -147,6 +155,30 @@ def reset_llm_credentials(token: Optional[contextvars.Token]) -> None:
 def get_llm_credentials() -> Optional[LLMCredentials]:
     """Return the credentials bound to the current task, if any."""
     return _LLM_CREDENTIALS.get()
+
+
+def bind_llm_feature(feature: Optional[str]) -> Optional[contextvars.Token]:
+    """Bind the label under which this task's own spend is logged.
+
+    Only for work sent under the operator's service key: what a caller pays for
+    keeps the call site's tag, because the gateway bills by some of them. Anything
+    that is not a ``feature:`` tag binds nothing, so this is safe to call with a
+    raw header value.
+    """
+    if not feature or not _FEATURE_LABEL.fullmatch(feature):
+        return None
+    return _LLM_FEATURE.set(feature)
+
+
+def reset_llm_feature(token: Optional[contextvars.Token]) -> None:
+    """Reset the label using a token from :func:`bind_llm_feature`."""
+    if token is not None:
+        _LLM_FEATURE.reset(token)
+
+
+def get_llm_feature() -> Optional[str]:
+    """Return the label bound to the current task, if any."""
+    return _LLM_FEATURE.get()
 
 
 def apply_llm_request_metadata(

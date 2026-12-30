@@ -8,7 +8,12 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from openviking.models.llm_credentials import bind_llm_credentials, reset_llm_credentials
+from openviking.models.llm_credentials import (
+    bind_llm_credentials,
+    bind_llm_feature,
+    reset_llm_credentials,
+    reset_llm_feature,
+)
 from openviking.observability.context import (
     bind_root_observability_context,
     reset_root_observability_context,
@@ -380,6 +385,7 @@ class SemanticProcessor(DequeueHandlerBase):
                 llm_credentials_token = bind_llm_credentials(
                     msg.llm_auth_token, msg.account_id, msg.user_id
                 )
+                llm_feature_token = bind_llm_feature(msg.llm_feature)
                 try:
                     self._current_msg = msg
                     self._current_ctx = self._ctx_from_semantic_msg(msg)
@@ -482,6 +488,7 @@ class SemanticProcessor(DequeueHandlerBase):
                     self._circuit_breaker.record_success()
                     return None
                 finally:
+                    reset_llm_feature(llm_feature_token)
                     reset_llm_credentials(llm_credentials_token)
                     reset_root_observability_context(root_context_token)
 

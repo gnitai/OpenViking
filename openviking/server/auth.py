@@ -7,7 +7,7 @@ from typing import Optional
 
 from fastapi import Depends, Header, Request
 
-from openviking.models.llm_credentials import bind_llm_credentials
+from openviking.models.llm_credentials import bind_llm_credentials, bind_llm_feature
 from openviking.server.identity import (
     AccountNamespacePolicy,
     AuthMode,
@@ -448,6 +448,8 @@ async def get_request_context(
     # No-op when the header is absent.
     llm_auth_token = _normalize_header_value(request.headers.get("X-LLM-api-key"))
     bind_llm_credentials(llm_auth_token, identity.account_id, identity.user_id)
+    # A caller's own label for the spend of work the operator pays for.
+    bind_llm_feature(_normalize_header_value(request.headers.get("X-LLM-feature")))
 
     return ctx
 

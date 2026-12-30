@@ -17,7 +17,12 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from openviking.models.embedder.base import EmbedResult, embed_compat
-from openviking.models.llm_credentials import bind_llm_user_id, reset_llm_credentials
+from openviking.models.llm_credentials import (
+    bind_llm_feature,
+    bind_llm_user_id,
+    reset_llm_credentials,
+    reset_llm_feature,
+)
 from openviking.server.identity import RequestContext, Role
 from openviking.storage.errors import (
     CollectionNotFoundError,
@@ -582,11 +587,13 @@ class TextEmbeddingHandler(DequeueHandlerBase):
                         # proxy attribute this vector's spend to whoever asked
                         # for the indexing. No-op off W.
                         creds_token = bind_llm_user_id(embedding_msg.llm_user_id)
+                        feature_token = bind_llm_feature(embedding_msg.llm_feature)
                         try:
                             result: EmbedResult = await embed_compat(
                                 embedder, embedding_msg.message, is_query=False
                             )
                         finally:
+                            reset_llm_feature(feature_token)
                             reset_llm_credentials(creds_token)
                         _embed_elapsed = _time.monotonic() - _embed_t0
                         try:

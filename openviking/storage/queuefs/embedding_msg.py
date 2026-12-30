@@ -14,6 +14,7 @@ class EmbeddingMsg:
     telemetry_id: str = ""
     semantic_msg_id: Optional[str] = None
     llm_user_id: Optional[str] = None
+    llm_feature: Optional[str] = None
 
     def __init__(
         self,
@@ -22,6 +23,7 @@ class EmbeddingMsg:
         telemetry_id: str = "",
         semantic_msg_id: Optional[str] = None,
         llm_user_id: Optional[str] = None,
+        llm_feature: Optional[str] = None,
     ):
         self.id = str(uuid4())
         self.message = message
@@ -30,16 +32,17 @@ class EmbeddingMsg:
         self.semantic_msg_id = semantic_msg_id
         # Embedding runs on the queue worker, long after the request that
         # enqueued it, so the user the proxy should bill this vector to has to
-        # travel on the message. Default it from the credential bound to the
-        # current unit of work (HTTP request or semantic worker) so no call site
-        # has to thread it explicitly.
-        if llm_user_id is None:
-            from openviking.models.llm_credentials import get_llm_credentials
+        # travel on the message, and so does the label its spend is logged under.
+        # Default both from what is bound to the current unit of work (HTTP
+        # request or semantic worker) so no call site has to thread them.
+        from openviking.models.llm_credentials import get_llm_credentials, get_llm_feature
 
+        if llm_user_id is None:
             creds = get_llm_credentials()
             if creds is not None:
                 llm_user_id = creds.user_id
         self.llm_user_id = llm_user_id
+        self.llm_feature = llm_feature or get_llm_feature()
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert embedding message to dictionary format."""
@@ -62,6 +65,7 @@ class EmbeddingMsg:
         # contextvar fallback): a message written before this field existed must
         # yield None, not inherit whoever the deserializing task is acting for.
         obj.llm_user_id = data.get("llm_user_id")
+        obj.llm_feature = data.get("llm_feature")
         obj.id = data.get("id", obj.id)
         return obj
 
