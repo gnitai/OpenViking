@@ -597,8 +597,7 @@ class SemanticDagExecutor:
             if summary_dict is None and not self._summarize:
                 # Embedded from its own text. With no summary to show it was
                 # processed before, an unchanged file is skipped only if the
-                # index has its vector: a coalesced-away refresh or a failed
-                # embedding leaves none.
+                # index has its vector: a failed embedding leaves none.
                 if file_unchanged and await self._has_vector(file_path):
                     need_vectorize = False
                 summary_dict = {"name": file_name, "summary": ""}

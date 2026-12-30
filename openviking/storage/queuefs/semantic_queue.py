@@ -17,6 +17,9 @@ logger = get_logger(__name__)
 _MEMORY_PARENT_SEMANTIC_DEDUPE_SEC = 45.0
 _SEMANTIC_COALESCE_LOCK = threading.Lock()
 _SEMANTIC_COALESCE_VERSION: dict[str, int] = {}
+# The newest message per key that has not finished. It makes the ones before it
+# stale, so it also carries their work.
+_SEMANTIC_COALESCE_PENDING: dict[str, SemanticMsg] = {}
 
 
 def is_semantic_coalesce_stale(coalesce_key: str, coalesce_version: int) -> bool:
@@ -28,6 +31,35 @@ def is_semantic_coalesce_stale(coalesce_key: str, coalesce_version: int) -> bool
 
 def is_semantic_msg_stale(msg: SemanticMsg) -> bool:
     return is_semantic_coalesce_stale(msg.coalesce_key, msg.coalesce_version)
+
+
+def _carry_over(older: SemanticMsg, newer: SemanticMsg) -> None:
+    """Add to ``newer`` the work of ``older``, which it makes stale."""
+    if older.changes and newer.changes:
+        kinds = {
+            uri: kind
+            for changes in (older.changes, newer.changes)
+            for kind, uris in changes.items()
+            for uri in uris
+        }
+        merged: dict[str, list[str]] = {}
+        for uri, kind in kinds.items():
+            merged.setdefault(kind, []).append(uri)
+        newer.changes = merged
+    else:
+        # A message without changes covers the whole directory.
+        newer.changes = None
+    newer.recursive = older.recursive or newer.recursive
+    newer.summarize = older.summarize or newer.summarize
+    newer.skip_vectorization = older.skip_vectorization and newer.skip_vectorization
+
+
+def finish_semantic_msg(coalesce_key: str, coalesce_version: int, msg_id: str) -> None:
+    """Forget a finished or dropped message, unless a newer one took over its work."""
+    with _SEMANTIC_COALESCE_LOCK:
+        pending = _SEMANTIC_COALESCE_PENDING.get(coalesce_key)
+        if pending and (pending.coalesce_version, pending.id) == (coalesce_version, msg_id):
+            del _SEMANTIC_COALESCE_PENDING[coalesce_key]
 
 
 class SemanticQueue(NamedQueue):
@@ -69,6 +101,10 @@ class SemanticQueue(NamedQueue):
                 version = _SEMANTIC_COALESCE_VERSION.get(msg.coalesce_key, 0) + 1
                 _SEMANTIC_COALESCE_VERSION[msg.coalesce_key] = version
                 msg.coalesce_version = version
+                older = _SEMANTIC_COALESCE_PENDING.get(msg.coalesce_key)
+                if older:
+                    _carry_over(older, msg)
+                _SEMANTIC_COALESCE_PENDING[msg.coalesce_key] = msg
 
         return await super().enqueue(msg.to_dict())
 

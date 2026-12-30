@@ -188,9 +188,8 @@ async def test_parent_refresh_skipped_when_not_summarizing(monkeypatch):
 
 
 # --- An "unchanged" file is skipped only if the index already has its vector.
-# Refreshes for one directory coalesce (the newest wins and only lists its own
-# file), and a file's embedding can fail; with no summary to show a file was
-# processed before, the index is the only record of it.
+# A file's embedding can fail; with no summary to show a file was processed
+# before, the index is the only record of it.
 
 
 def _index_holding(monkeypatch, indexed):

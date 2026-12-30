@@ -37,7 +37,7 @@ from openviking.storage.queuefs.semantic_dag import (
 )
 from openviking.storage.queuefs.semantic_lock import SemanticLockScope
 from openviking.storage.queuefs.semantic_msg import SemanticMsg, build_semantic_coalesce_key
-from openviking.storage.queuefs.semantic_queue import is_semantic_msg_stale
+from openviking.storage.queuefs.semantic_queue import finish_semantic_msg, is_semantic_msg_stale
 from openviking.storage.queuefs.semantic_sidecar import write_semantic_sidecars
 from openviking.storage.transaction import NO_LOCK, LockLease
 from openviking.storage.viking_fs import get_viking_fs
@@ -328,6 +328,7 @@ class SemanticProcessor(DequeueHandlerBase):
     ) -> Optional[Dict[str, Any]]:
         """Process dequeued SemanticMsg, recursively process all subdirectories."""
         msg: Optional[SemanticMsg] = None
+        version = 0
         collector = None
         try:
             import json
@@ -340,6 +341,7 @@ class SemanticProcessor(DequeueHandlerBase):
 
             assert data is not None
             msg = SemanticMsg.from_dict(data)
+            version = msg.coalesce_version
             if is_semantic_msg_stale(msg):
                 logger.info(
                     "Skipping stale semantic message: uri=%s version=%s",
@@ -554,6 +556,9 @@ class SemanticProcessor(DequeueHandlerBase):
                     self.report_error(str(e), data)
             return None
         finally:
+            if msg is not None:
+                # A re-enqueued message has a newer version by now, so it stays.
+                finish_semantic_msg(msg.coalesce_key, version, msg.id)
             self._current_msg = None
             self._current_ctx = None
 
