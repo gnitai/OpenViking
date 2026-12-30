@@ -33,6 +33,14 @@ class VLMConfig(BaseModel):
         ),
     )
     api_base: Optional[str] = Field(default=None, description="API base URL")
+    service_api_base: Optional[str] = Field(
+        default=None,
+        description=(
+            "API base URL for work that names no caller, reached with the static api_key. "
+            "For a gateway at api_base that accepts only a caller's own token. "
+            "OpenAI-compatible providers only."
+        ),
+    )
     temperature: float = Field(default=0.0, description="Generation temperature")
     max_retries: int = Field(default=3, description="Maximum retry attempts")
     timeout: float = Field(
@@ -313,6 +321,8 @@ class VLMConfig(BaseModel):
                 result["forward_api_key"] = config.get("forward_api_key")
             if config.get("api_base"):
                 result["api_base"] = config.get("api_base")
+            if self.service_api_base:
+                result["service_api_base"] = self.service_api_base
             if config.get("extra_headers"):
                 result["extra_headers"] = config.get("extra_headers")
             if config.get("extra_request_body"):

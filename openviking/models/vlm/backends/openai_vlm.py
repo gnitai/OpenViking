@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlparse
 
-from openviking.models.llm_credentials import apply_llm_credentials
+from openviking.models.llm_credentials import (
+    apply_llm_credentials,
+    apply_llm_request_metadata,
+    get_llm_credentials,
+)
 from openviking.telemetry import tracer
 from openviking.utils.async_client_cache import LoopScopedAsyncClientCache
 from openviking_cli.utils import get_logger
@@ -89,6 +93,7 @@ class OpenAIVLM(VLMBase):
         self._sync_client = None
         self._async_client_cache = LoopScopedAsyncClientCache()
         self.api_version = config.get("api_version")
+        self.service_api_base = config.get("service_api_base")
         self.reasoning_effort = config.get("reasoning_effort", "low")
 
     def get_client(self):
@@ -130,6 +135,17 @@ class OpenAIVLM(VLMBase):
         """Get an async client scoped to the current event loop."""
         return self._async_client_cache.get(self._build_async_client)
 
+    def _uses_service_endpoint(self) -> bool:
+        """True when no caller's token is bound and the static key has its own endpoint."""
+        creds = get_llm_credentials()
+        return bool(self.service_api_base) and not (creds and creds.auth_token)
+
+    def _for_caller(self, client):
+        """The client for this call: a gateway that wants a caller's token refuses the static key."""
+        if self._uses_service_endpoint():
+            return client.with_options(base_url=self.service_api_base)
+        return client
+
     def _supports_enable_thinking(self) -> bool:
         """Return True for OpenAI-compatible DashScope endpoints that accept enable_thinking."""
         if self.provider != "openai":
@@ -165,7 +181,7 @@ class OpenAIVLM(VLMBase):
         extra_body = dict(self.extra_request_body)
         if self._supports_enable_thinking():
             extra_body["enable_thinking"] = bool(thinking)
-        if self._is_user_gateway():
+        if self._is_user_gateway() and not self._uses_service_endpoint():
             existing = extra_body.get("tags")
             tags = list(existing) if isinstance(existing, list) else []
             if GATEWAY_FEATURE_TAG not in tags:
@@ -177,6 +193,11 @@ class OpenAIVLM(VLMBase):
         # worker generating L0/L1), override auth with the user's JWT and attach
         # project_id so the gateway bills that user. No-op otherwise.
         apply_llm_credentials(kwargs, self.extra_headers)
+        if self._uses_service_endpoint():
+            # Skips the gateway, which would have labelled the spend.
+            apply_llm_request_metadata(
+                kwargs, feature_tag=GATEWAY_FEATURE_TAG, tag_without_credentials=True
+            )
 
     def _update_token_usage_from_response(
         self,
@@ -319,7 +340,7 @@ class OpenAIVLM(VLMBase):
     ) -> Union[str, VLMResponse]:
         """Get text completion"""
         effective_thinking = self.thinking if thinking is None else thinking
-        client = self.get_client()
+        client = self._for_caller(self.get_client())
         kwargs = self._build_text_kwargs(prompt, tools, tool_choice, messages, effective_thinking)
 
         def _call() -> Union[str, VLMResponse]:
@@ -349,7 +370,7 @@ class OpenAIVLM(VLMBase):
     ) -> Union[str, VLMResponse]:
         """Get text completion asynchronously"""
         effective_thinking = self.thinking if thinking is None else thinking
-        client = self.get_async_client()
+        client = self._for_caller(self.get_async_client())
         kwargs = self._build_text_kwargs(prompt, tools, tool_choice, messages, effective_thinking)
 
         async def _call() -> Union[str, VLMResponse]:
@@ -433,7 +454,7 @@ class OpenAIVLM(VLMBase):
     ) -> Union[str, VLMResponse]:
         """Get vision completion"""
         effective_thinking = self.thinking if thinking is None else thinking
-        client = self.get_client()
+        client = self._for_caller(self.get_client())
         kwargs = self._build_vision_kwargs(
             prompt, images, tools, tool_choice, messages, effective_thinking
         )
@@ -465,7 +486,7 @@ class OpenAIVLM(VLMBase):
     ) -> Union[str, VLMResponse]:
         """Get vision completion asynchronously"""
         effective_thinking = self.thinking if thinking is None else thinking
-        client = self.get_async_client()
+        client = self._for_caller(self.get_async_client())
         kwargs = self._build_vision_kwargs(
             prompt, images, tools, tool_choice, messages, effective_thinking
         )
