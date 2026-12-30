@@ -865,3 +865,69 @@ async def test_resource_write_refresh_keeps_top_level_resource_root():
     root_uri = await coordinator._resolve_root_uri(file_uri, ctx=ctx)
 
     assert root_uri == "wfs://resources/demo"
+
+
+@pytest.mark.asyncio
+async def test_resource_write_passes_summarize_flag_to_refresh(monkeypatch):
+    """``summarize=False`` must reach the queued semantic refresh; the default stays on."""
+    file_uri = "wfs://resources/demo/doc.md"
+    root_uri = "wfs://resources/demo"
+    ctx = RequestContext(user=UserIdentifier.the_default_user(), role=Role.USER)
+    lock_manager = _FakeLockManager()
+    monkeypatch.setattr(
+        "openviking.storage.content_write.get_lock_manager",
+        lambda: lock_manager,
+    )
+
+    captured = []
+
+    async def _fake_enqueue_semantic_refresh(**kwargs):
+        captured.append(kwargs)
+
+    for kwargs in ({"summarize": False}, {}):
+        coordinator = ContentWriteCoordinator(
+            viking_fs=_FakeVikingFS(file_uri=file_uri, root_uri=root_uri)
+        )
+        monkeypatch.setattr(
+            coordinator, "_enqueue_semantic_refresh", _fake_enqueue_semantic_refresh
+        )
+        await coordinator.write(
+            uri=file_uri, content="updated", ctx=ctx, mode="replace", wait=False, **kwargs
+        )
+
+    assert [c["summarize"] for c in captured] == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_resource_write_semantic_refresh_carries_summarize_flag(monkeypatch):
+    file_uri = "wfs://resources/demo/doc.md"
+    root_uri = "wfs://resources/demo"
+    ctx = RequestContext(user=UserIdentifier.the_default_user(), role=Role.USER)
+    queue = _FakeSemanticQueue()
+    coordinator = ContentWriteCoordinator(
+        viking_fs=_FakeVikingFS(file_uri=file_uri, root_uri=root_uri)
+    )
+    monkeypatch.setattr(
+        "openviking.storage.content_write.get_queue_manager",
+        lambda: _FakeQueueManager(queue),
+    )
+
+    await coordinator._enqueue_semantic_refresh(
+        root_uri=root_uri,
+        changed_uri=file_uri,
+        context_type="resource",
+        ctx=ctx,
+        summarize=False,
+    )
+
+    assert len(queue.messages) == 1
+    assert queue.messages[0].summarize is False
+
+
+def test_write_request_accepts_summarize_and_defaults_on():
+    """``summarize`` is an accepted body field (``extra="forbid"`` rejects unknown ones)."""
+    from openviking.server.routers.content import WriteContentRequest
+
+    uri = "wfs://resources/demo/doc.md"
+    assert WriteContentRequest(uri=uri, content="x").summarize is True
+    assert WriteContentRequest(uri=uri, content="x", summarize=False).summarize is False

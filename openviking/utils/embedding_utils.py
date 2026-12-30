@@ -298,6 +298,13 @@ async def vectorize_directory_meta(
         await _decrement_embedding_tracker(semantic_msg_id, expected - enqueued)
 
 
+def _leading_text(content: str) -> str:
+    """The start of ``content``, as long as an abstract may be."""
+    text = content.strip()
+    limit = get_openviking_config().semantic.abstract_max_chars
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 async def vectorize_file(
     file_path: str,
     summary_dict: Dict[str, str],
@@ -388,6 +395,9 @@ async def vectorize_file(
                         if isinstance(content, bytes):
                             content = content.decode("utf-8", errors="replace")
                     context.set_vectorize(Vectorize(text=content))
+                    if not summary:
+                        # Search shows and reranks a record by its abstract.
+                        context.abstract = _leading_text(content)
                 except Exception as e:
                     logger.warning(
                         f"Failed to read file content for {file_path}, falling back to summary: {e}"

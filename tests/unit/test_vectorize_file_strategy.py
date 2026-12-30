@@ -145,3 +145,44 @@ async def test_index_resource_skips_session_namespace(monkeypatch):
     )
 
     assert queue.items == []
+
+
+@pytest.mark.parametrize(
+    ("summary", "content", "abstract"),
+    [
+        ("", "\n# Setup\n\nInstall it.\n", "# Setup\n\nInstall it."),
+        ("", "x" * 50, "x" * 17 + "..."),
+        ("an LLM summary", "# Setup", "an LLM summary"),
+        ("", " \n", ""),
+    ],
+)
+@pytest.mark.asyncio
+async def test_file_without_a_summary_is_described_by_its_own_start(
+    monkeypatch, summary, content, abstract
+):
+    queue = DummyQueue()
+    monkeypatch.setattr(embedding_utils, "get_queue_manager", lambda: DummyQueueManager(queue))
+    monkeypatch.setattr(embedding_utils, "get_viking_fs", lambda: DummyFS(content))
+    monkeypatch.setattr(
+        embedding_utils,
+        "get_openviking_config",
+        lambda: types.SimpleNamespace(
+            embedding=types.SimpleNamespace(text_source="content_only"),
+            semantic=types.SimpleNamespace(abstract_max_chars=20),
+        ),
+    )
+    monkeypatch.setattr(
+        embedding_utils.EmbeddingMsgConverter, "from_context", lambda context: context
+    )
+
+    await embedding_utils.vectorize_file(
+        file_path="wfs://resources/docs/setup.md",
+        summary_dict={"name": "setup.md", "summary": summary},
+        parent_uri="wfs://resources/docs",
+        ctx=DummyReq(),
+    )
+
+    (record,) = queue.items
+    assert record.abstract == abstract
+    # The whole file is still what gets embedded.
+    assert record.get_vectorization_text() == content

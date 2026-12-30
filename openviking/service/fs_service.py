@@ -282,8 +282,12 @@ class FSService:
         mode: str = "replace",
         wait: bool = False,
         timeout: Optional[float] = None,
+        summarize: bool = True,
     ) -> Dict[str, Any]:
-        """Write to an existing file and refresh semantics/vectors."""
+        """Write to an existing file and refresh its semantics and vectors.
+
+        With ``summarize=False`` only the vectors are refreshed.
+        """
         uri = validate_viking_uri(uri)
         viking_fs = self._ensure_initialized()
         coordinator = ContentWriteCoordinator(viking_fs=viking_fs)
@@ -294,4 +298,5 @@ class FSService:
             mode=mode,
             wait=wait,
             timeout=timeout,
+            summarize=summarize,
         )

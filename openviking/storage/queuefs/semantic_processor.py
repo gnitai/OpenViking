@@ -34,7 +34,7 @@ from openviking.parse.parsers.media.utils import (
 from openviking.prompts import render_prompt
 from openviking.server.identity import RequestContext, Role
 from openviking.storage.errors import LockAcquisitionError
-from openviking.storage.queuefs.named_queue import DequeueHandlerBase
+from openviking.storage.queuefs.named_queue import MESSAGE_KEPT, DequeueHandlerBase
 from openviking.storage.queuefs.semantic_dag import (
     DagStats,
     SemanticDagExecutor,
@@ -42,7 +42,11 @@ from openviking.storage.queuefs.semantic_dag import (
 )
 from openviking.storage.queuefs.semantic_lock import SemanticLockScope
 from openviking.storage.queuefs.semantic_msg import SemanticMsg, build_semantic_coalesce_key
-from openviking.storage.queuefs.semantic_queue import is_semantic_msg_stale
+from openviking.storage.queuefs.semantic_queue import (
+    finish_semantic_msg,
+    is_semantic_msg_stale,
+    start_semantic_msg,
+)
 from openviking.storage.queuefs.semantic_sidecar import write_semantic_sidecars
 from openviking.storage.transaction import NO_LOCK, LockLease
 from openviking.storage.viking_fs import get_viking_fs
@@ -281,8 +285,34 @@ class SemanticProcessor(DequeueHandlerBase):
             return
         self.report_success()
 
+    async def _requeue_waiting(self, waiting: List[Tuple[SemanticMsg, str]]) -> None:
+        """Queue the messages that waited for a run again. Until then they stay
+        unacked and count as in progress, so neither a restart nor a caller that
+        waits for the queue misses them."""
+        from openviking.storage.queuefs import get_queue_manager
+
+        for msg, queue_msg_id in waiting:
+            try:
+                queue_manager = get_queue_manager()
+                semantic_queue = queue_manager.get_queue(queue_manager.SEMANTIC)
+                if is_semantic_msg_stale(msg):
+                    get_request_wait_tracker().mark_semantic_done(msg.telemetry_id, msg.id)
+                else:
+                    await semantic_queue.enqueue(msg)
+                self.report_success()
+                await semantic_queue.ack(queue_msg_id)
+            except Exception as e:
+                logger.error(f"Failed to queue waiting semantic message {msg.uri}: {e}")
+                self._merge_request_stats(msg.telemetry_id, error_count=1)
+                get_request_wait_tracker().mark_semantic_failed(msg.telemetry_id, msg.id, str(e))
+                self.report_error(str(e))
+
     async def _enqueue_parent_refresh(self, msg: SemanticMsg, uri: str) -> None:
         if msg.context_type not in {"resource", "skill"}:
+            return
+        if not msg.summarize:
+            # No directory abstract was written, so the ancestors' overviews
+            # have nothing new to roll up.
             return
         parent = VikingURI(uri).parent
         if parent is None:
@@ -329,6 +359,9 @@ class SemanticProcessor(DequeueHandlerBase):
     ) -> Optional[Dict[str, Any]]:
         """Process dequeued SemanticMsg, recursively process all subdirectories."""
         msg: Optional[SemanticMsg] = None
+        version = 0
+        started = False
+        completed = False
         collector = None
         try:
             import json
@@ -336,11 +369,13 @@ class SemanticProcessor(DequeueHandlerBase):
             if not data:
                 return None
 
+            queue_msg_id = data.get("id", "")
             if "data" in data and isinstance(data["data"], str):
                 data = json.loads(data["data"])
 
             assert data is not None
             msg = SemanticMsg.from_dict(data)
+            version = msg.coalesce_version
             if is_semantic_msg_stale(msg):
                 logger.info(
                     "Skipping stale semantic message: uri=%s version=%s",
@@ -351,6 +386,10 @@ class SemanticProcessor(DequeueHandlerBase):
                     get_request_wait_tracker().mark_semantic_done(msg.telemetry_id, msg.id)
                 self.report_success()
                 return None
+            started = start_semantic_msg(msg, queue_msg_id)
+            if not started:
+                logger.info("Semantic run in progress, %s waits for it", msg.uri)
+                return MESSAGE_KEPT
             # Circuit breaker: if API is known-broken, re-enqueue and wait
             try:
                 self._circuit_breaker.check()
@@ -407,6 +446,7 @@ class SemanticProcessor(DequeueHandlerBase):
                                 msg,
                                 lock=semantic_lock.lock,
                             )
+                            completed = True
                         else:
                             is_incremental = False
                             target_uri = msg.target_uri
@@ -466,6 +506,7 @@ class SemanticProcessor(DequeueHandlerBase):
                                 is_code_repo=msg.is_code_repo,
                                 changes=changes,
                                 skip_vectorization=msg.skip_vectorization,
+                                summarize=msg.summarize,
                                 coalesce_key=msg.coalesce_key,
                                 coalesce_version=msg.coalesce_version,
                             )
@@ -479,6 +520,7 @@ class SemanticProcessor(DequeueHandlerBase):
                             )
                             if not executor.stale:
                                 await self._enqueue_parent_refresh(msg, target_uri or msg.uri)
+                            completed = not (executor.stale or executor.write_failed)
                     finally:
                         if not lock_transferred:
                             await semantic_lock.close()
@@ -558,6 +600,9 @@ class SemanticProcessor(DequeueHandlerBase):
         finally:
             self._current_msg = None
             self._current_ctx = None
+            if msg is not None and started:
+                # ``version``: a re-enqueued message has a newer one by now.
+                await self._requeue_waiting(finish_semantic_msg(msg, version, completed))
 
     def get_dag_stats(self) -> Optional["DagStats"]:
         if not self._dag_executor:

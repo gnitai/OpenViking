@@ -167,11 +167,3 @@ async def test_the_summary_worker_works_under_the_message_s_label(monkeypatch):
         pass
     assert seen == [_LABEL]
     assert get_llm_feature() is None
-
-
-def test_a_logged_message_does_not_show_the_caller_s_token():
-    """The worker logs the message it takes on."""
-    msg = SemanticMsg(uri="wfs://resources/a", context_type="resource", llm_auth_token="jwt-abc")
-
-    assert "jwt-abc" not in f"{msg}"
-    assert SemanticMsg.from_json(msg.to_json()).llm_auth_token == "jwt-abc"

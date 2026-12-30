@@ -294,6 +294,16 @@ class HierarchicalRetriever:
         telemetry.count("vector.scanned", len(results))
         return results
 
+    @staticmethod
+    def _rerank_text(record: Dict[str, Any]) -> str:
+        """What the reranker reads for ``record``: its abstract, else its name.
+
+        Never empty: a provider may refuse the whole batch over one empty document.
+        """
+        abstract = str(record.get("abstract") or "").strip()
+        uri = str(record.get("uri") or "")
+        return abstract or uri.rstrip("/").rsplit("/", 1)[-1] or "untitled"
+
     def _rerank_scores(
         self,
         query: str,
@@ -347,7 +357,7 @@ class HierarchicalRetriever:
             s if math.isfinite(s) else 0.0 for s in (r.get("_score", 0.0) for r in global_results)
         ]
         if self._rerank_client and mode == RetrieverMode.THINKING:
-            docs = [str(r.get("abstract", "")) for r in global_results]
+            docs = [self._rerank_text(r) for r in global_results]
             query_scores = self._rerank_scores(query, docs, default_scores)
             for i, r in enumerate(global_results):
                 # 只添加非 level 2 的项目到起始点
@@ -385,7 +395,7 @@ class HierarchicalRetriever:
             for s in (r.get("_score", 0.0) for r in initial_candidates)
         ]
         if self._rerank_client and mode == RetrieverMode.THINKING:
-            docs = [str(r.get("abstract", "")) for r in initial_candidates]
+            docs = [self._rerank_text(r) for r in initial_candidates]
             query_scores = self._rerank_scores(query, docs, default_scores)
         else:
             query_scores = default_scores
@@ -509,7 +519,7 @@ class HierarchicalRetriever:
                     s if math.isfinite(s) else 0.0 for s in (r.get("_score", 0.0) for r in results)
                 ]
                 if self._rerank_client and mode == RetrieverMode.THINKING:
-                    documents = [str(r.get("abstract", "")) for r in results]
+                    documents = [self._rerank_text(r) for r in results]
                     query_scores = self._rerank_scores(query, documents, query_scores)
 
                 for r, score in zip(results, query_scores, strict=True):
