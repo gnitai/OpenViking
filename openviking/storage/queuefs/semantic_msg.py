@@ -3,7 +3,7 @@
 """SemanticMsg: Semantic extraction queue message dataclass."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -62,7 +62,9 @@ class SemanticMsg:
     )
     # Requesting user's W LLM-gateway JWT, carried through the durable queue
     # so the deferred VLM (L0/L1) call can authenticate and bill that user.
-    llm_auth_token: Optional[str] = None
+    # ``repr=False``: messages are logged whole, and whoever holds the token can
+    # act as that user. ``to_dict`` still has it, for the queue.
+    llm_auth_token: Optional[str] = field(default=None, repr=False)
 
     def __init__(
         self,
