@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import types
@@ -35,6 +36,7 @@ from openviking.storage.expr import (  # noqa: E402
     Or,
     PathScope,
     Range,
+    RawDSL,
 )
 from openviking.storage.vectordb_adapters import (  # noqa: E402
     TurbopufferCollectionAdapter,
@@ -184,6 +186,84 @@ class TestFilterCompilation(unittest.TestCase):
 
     def test_none_returns_none(self):
         self.assertIsNone(self.adapter._compile_filter(None))
+
+    # Filters also arrive as VikingDB's dicts: from the search API, and from
+    # `since`/`until`. Turbopuffer refuses a dict anywhere in a filter.
+
+    def test_dict_must_on_one_value(self):
+        self.assertEqual(
+            self.adapter._compile_filter({"op": "must", "field": "level", "conds": [2]}),
+            ("level", "In", [2]),
+        )
+
+    def test_dict_must_on_uri_takes_the_node_and_its_subtree(self):
+        # VikingDB reads a path without a depth as the whole subtree.
+        self.assertEqual(
+            self.adapter._compile_filter(
+                {"op": "must", "field": "uri", "conds": ["wfs://resources/a"]}
+            ),
+            ("Or", [("uri", "Eq", "/resources/a"), ("uri", "Glob", "/resources/a/**")]),
+        )
+
+    def test_dict_must_not(self):
+        self.assertEqual(
+            self.adapter._compile_filter({"op": "must_not", "field": "kind", "conds": ["x"]}),
+            ("Not", ("kind", "In", ["x"])),
+        )
+
+    def test_dict_ranges(self):
+        for op in ("range", "time_range"):
+            with self.subTest(op=op):
+                self.assertEqual(
+                    self.adapter._compile_filter(
+                        {"op": op, "field": "updated_at", "gte": "2026-01-01", "lte": "2026-01-02"}
+                    ),
+                    (
+                        "And",
+                        [("updated_at", "Gte", "2026-01-01"), ("updated_at", "Lte", "2026-01-02")],
+                    ),
+                )
+
+    def test_dict_contains(self):
+        self.assertEqual(
+            self.adapter._compile_filter({"op": "contains", "field": "name", "substring": "abc"}),
+            ("name", "Glob", "*abc*"),
+        )
+
+    def test_dict_wrapped_with_the_account_filter(self):
+        # The shape every query sends: the caller's dict AND-ed with the account.
+        since = {"op": "time_range", "field": "updated_at", "gte": "2026-01-01"}
+        kind = {"op": "must", "field": "kind", "conds": ["email"]}
+        self.assertEqual(
+            self.adapter._compile_filter(
+                And([Eq("account_id", "7"), RawDSL({"op": "and", "conds": [kind, since]})])
+            ),
+            (
+                "And",
+                [
+                    ("account_id", "Eq", "7"),
+                    ("And", [("kind", "In", ["email"]), ("updated_at", "Gte", "2026-01-01")]),
+                ],
+            ),
+        )
+
+    def test_empty_dict_is_no_filter(self):
+        self.assertIsNone(self.adapter._compile_filter({}))
+
+    def test_turbopuffer_shaped_filter_passes_through(self):
+        self.assertEqual(
+            self.adapter._compile_filter(RawDSL(("kind", "Eq", "x"))), ("kind", "Eq", "x")
+        )
+
+    def test_dict_it_cannot_express_is_refused(self):
+        # Dropping the condition would return records the caller excluded.
+        for bad in (
+            {"op": "regex", "field": "tag", "pattern": "9$"},
+            {"op": "must", "field": "uri", "conds": ["wfs://a"], "para": "-d=1"},
+            {"field": "tag"},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.adapter._compile_filter(bad)
 
     def test_pathscope_exact_self(self):
         # depth=0 → the node itself, an exact match (not a glob).
@@ -336,6 +416,29 @@ class TestUpsertAndSchemaApply(unittest.TestCase):
         self.assertEqual(res.data[0].score, pytest.approx(3.5))
         self.assertEqual(
             self.ns_mock.query.call_args.kwargs["rank_by"][1], "BM25"
+        )
+
+    def test_fetch_by_uri_asks_for_that_exact_uri(self):
+        # An exact match, as a name such as `[id].tsx` is a pattern to a glob.
+        from openviking.storage.viking_vector_index_backend import _SingleAccountBackend
+
+        self.adapter.create_collection(
+            name="test_ns",
+            schema={"Fields": []},
+            distance="cosine",
+            sparse_weight=0.0,
+            index_name="default",
+        )
+        row = SimpleNamespace(id="x1", attributes={"level": 2}, dist=None)
+        self.ns_mock.query.return_value = SimpleNamespace(rows=[row], aggregations=None)
+        backend = _SingleAccountBackend(_make_config(), "7", shared_adapter=self.adapter)
+
+        record = asyncio.run(backend.fetch_by_uri("wfs://resources/[id].tsx"))
+
+        self.assertEqual(record["id"], "x1")
+        self.assertEqual(
+            self.ns_mock.query.call_args.kwargs["filters"],
+            ("And", [("account_id", "Eq", "7"), ("uri", "Eq", "/resources/[id].tsx")]),
         )
 
     def test_count_via_aggregate(self):

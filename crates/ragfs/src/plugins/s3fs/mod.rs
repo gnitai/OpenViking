@@ -18,6 +18,8 @@ pub mod client;
 
 #[cfg(test)]
 mod tests_express;
+#[cfg(test)]
+mod tests_read_errors;
 
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};

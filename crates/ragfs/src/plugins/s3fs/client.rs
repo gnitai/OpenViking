@@ -7,6 +7,8 @@ use crate::core::{ConfigValue, Error, Result};
 use aws_config::default_provider::credentials::DefaultCredentialsChain;
 use aws_sdk_s3::config::retry::RetryConfig;
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+use aws_sdk_s3::error::SdkError;
+use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::Client;
 use std::collections::HashMap;
@@ -251,6 +253,14 @@ pub fn validate_express_config(bucket: &str, az_id: &str) -> Result<()> {
     }
 }
 
+/// A missing object is `NotFound`, so callers can tell it from S3 failing.
+fn read_error(operation: &str, key: &str, error: SdkError<GetObjectError>) -> Error {
+    match error.as_service_error() {
+        Some(e) if e.is_no_such_key() => Error::not_found(key),
+        _ => Error::internal(format!("S3 {} error: {}", operation, error)),
+    }
+}
+
 /// S3 Client wrapper
 pub struct S3Client {
     client: Client,
@@ -457,7 +467,7 @@ impl S3Client {
             .key(key)
             .send()
             .await
-            .map_err(|e| Error::internal(format!("S3 GetObject error: {}", e)))?;
+            .map_err(|e| read_error("GetObject", key, e))?;
 
         let bytes = resp
             .body
@@ -489,7 +499,7 @@ impl S3Client {
             .range(range)
             .send()
             .await
-            .map_err(|e| Error::internal(format!("S3 GetObject range error: {}", e)))?;
+            .map_err(|e| read_error("GetObject range", key, e))?;
 
         let bytes = resp
             .body
