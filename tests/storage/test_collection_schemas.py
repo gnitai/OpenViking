@@ -1003,7 +1003,7 @@ async def test_embedding_handler_binds_message_user_for_the_embed_call(monkeypat
     The worker runs outside the request that enqueued the work, so the id has to
     be re-bound around the embed call or the spend log lands unattributed.
     """
-    from openviking.models.llm_credentials import get_llm_credentials
+    from openviking.models.llm_credentials import get_llm_credentials, get_llm_feature
 
     seen: dict[str, object] = {}
 
@@ -1019,6 +1019,7 @@ async def test_embedding_handler_binds_message_user_for_the_embed_call(monkeypat
         def embed(self, text: str, is_query: bool = False):
             creds = get_llm_credentials()
             seen["user_id"] = creds.user_id if creds else None
+            seen["feature"] = get_llm_feature()
             return super().embed(text, is_query=is_query)
 
     class _DummyVikingDB:
@@ -1042,12 +1043,15 @@ async def test_embedding_handler_binds_message_user_for_the_embed_call(monkeypat
             "abstract": "sample",
         },
         llm_user_id="3122",
+        llm_feature="feature:big-move",
     )
 
     handler = TextEmbeddingHandler(_DummyVikingDB())
     await handler.on_dequeue({"data": json.dumps(msg.to_dict())})
 
     assert seen["user_id"] == "3122"
+    assert seen["feature"] == "feature:big-move"
+    assert get_llm_feature() is None
     # The binding is scoped to the one message, never leaked to the next.
     assert get_llm_credentials() is None
 

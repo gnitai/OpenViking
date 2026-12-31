@@ -14,7 +14,7 @@ from openviking.models.embedder.base import (
     HybridEmbedderBase,
     SparseEmbedderBase,
 )
-from openviking.models.llm_credentials import apply_llm_request_metadata
+from openviking.models.llm_credentials import apply_llm_request_metadata, get_llm_feature
 from openviking.models.vlm.registry import DEFAULT_AZURE_API_VERSION
 from openviking.telemetry import get_current_telemetry
 from openviking.utils.async_client_cache import LoopScopedAsyncClientCache
@@ -344,9 +344,10 @@ class OpenAIDenseEmbedder(DenseEmbedderBase):
         # the proxy the tag goes on regardless; anywhere else this is a no-op
         # until a W credential is bound, which off W never happens.
         if self._accepts_request_metadata():
+            label = get_llm_feature()
             apply_llm_request_metadata(
                 kwargs,
-                feature_tag=EMBEDDING_FEATURE_TAG,
+                feature_tag=f"{label}:embedding" if label else EMBEDDING_FEATURE_TAG,
                 # Vectors get built for work nobody asked for by name -- preset
                 # directories on first boot, a ROOT reindex -- and those rows are
                 # still ours to account for. Against the W proxy, label them even

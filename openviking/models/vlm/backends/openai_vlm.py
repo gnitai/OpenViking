@@ -13,6 +13,7 @@ from openviking.models.llm_credentials import (
     apply_llm_credentials,
     apply_llm_request_metadata,
     get_llm_credentials,
+    get_llm_feature,
 )
 from openviking.telemetry import tracer
 from openviking.utils.async_client_cache import LoopScopedAsyncClientCache
@@ -196,7 +197,9 @@ class OpenAIVLM(VLMBase):
         if self._uses_service_endpoint():
             # Skips the gateway, which would have labelled the spend.
             apply_llm_request_metadata(
-                kwargs, feature_tag=GATEWAY_FEATURE_TAG, tag_without_credentials=True
+                kwargs,
+                feature_tag=get_llm_feature() or GATEWAY_FEATURE_TAG,
+                tag_without_credentials=True,
             )
 
     def _update_token_usage_from_response(
