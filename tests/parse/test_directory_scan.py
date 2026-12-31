@@ -39,8 +39,8 @@ def tmp_tree(tmp_path: Path) -> Path:
     (tmp_path / "inline.inl").write_text("inline impl", encoding="utf-8")
     (tmp_path / "config.yaml").write_text("key: value", encoding="utf-8")
 
-    # unsupported: unknown extension
-    (tmp_path / "data.xyz").write_text("unknown", encoding="utf-8")
+    # unsupported: unknown extension, and not text
+    (tmp_path / "data.xyz").write_bytes(b"\x00\x01\x02unknown")
     (tmp_path / "archive.rar").write_bytes(b"RAR\x00")
 
     # skipped: dot file, empty, ignored dir
@@ -149,6 +149,52 @@ class TestScanDirectoryClassification:
         assert "data.xyz" in unsup_rel
         assert "archive.rar" in unsup_rel
         assert "src/custom.bin" in unsup_rel
+
+
+class TestUnlistedExtensions:
+    """A file whose extension is on no list is judged by what it holds."""
+
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("window.pyw", b"import tkinter\n"),
+            ("index.mjs", b"export default 1;\n"),
+            ("notes.ipynb", b'{"cells": []}'),
+            ("Jenkinsfile", b"pipeline {}\n"),
+            ("MODULE.BAS", "' Pr\u00e9sentation\r\nSub Main()\r\n".encode("cp1252")),
+            ("app.rc", "IDI_ICON1 ICON \u00e9\r\n".encode("utf-16")),
+            ("long.sol", ("\u00e9" * 8192).encode("utf-8")),
+        ],
+    )
+    def test_text_is_taken(
+        self, tmp_path: Path, registry: ParserRegistry, name: str, content: bytes
+    ) -> None:
+        (tmp_path / name).write_bytes(content)
+
+        result = scan_directory(tmp_path, registry=registry, strict=True)
+
+        assert [f.rel_path for f in result.processable] == [name]
+
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("setup.inx", b"aLuZ\x00\x00\x01compiled script"),
+            ("tiny.dat", bytes(range(1, 9)) + b"\xff\xfe"),
+            ("cache.sqlite", b"looks like text"),
+            ("server.pem", b"-----BEGIN RSA PRIVATE KEY-----\nMIIE\n"),
+            ("id_ed25519", b"-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n"),
+            ("login.ppk", b"PuTTY-User-Key-File-3: ssh-ed25519\n"),
+        ],
+    )
+    def test_binary_files_and_private_keys_are_not(
+        self, tmp_path: Path, registry: ParserRegistry, name: str, content: bytes
+    ) -> None:
+        (tmp_path / name).write_bytes(content)
+
+        result = scan_directory(tmp_path, registry=registry, strict=False)
+
+        assert result.processable == []
+        assert [f.rel_path for f in result.unsupported] == [name]
 
 
 # ---------------------------------------------------------------------------

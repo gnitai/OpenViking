@@ -175,7 +175,7 @@ def tmp_empty(tmp_path: Path) -> Path:
 def tmp_mixed(tmp_path: Path) -> Path:
     """Directory with processable and unsupported files."""
     (tmp_path / "main.py").write_text("print(1)", encoding="utf-8")
-    (tmp_path / "data.xyz").write_text("unknown", encoding="utf-8")
+    (tmp_path / "data.xyz").write_bytes(b"\x00\x01\x02unknown")
     (tmp_path / "archive.rar").write_bytes(b"RAR\x00")
     return tmp_path
 
@@ -334,6 +334,20 @@ class TestMixedDirectory:
         assert "main.py" in uploaded_names
         assert "data.xyz" not in uploaded_names
         assert "archive.rar" not in uploaded_names
+
+    @pytest.mark.asyncio
+    async def test_text_with_an_unlisted_extension_is_stored(
+        self, tmp_path: Path, parser, fake_fs
+    ) -> None:
+        (tmp_path / "window.pyw").write_bytes(b"import tkinter\n")
+        (tmp_path / "app.rc").write_bytes("ICON \u00e9".encode("utf-16"))
+
+        result = await parser.parse(str(tmp_path))
+
+        assert result.meta["file_count"] == 2
+        stored = {uri.split("/")[-1]: data for uri, data in fake_fs.files.items()}
+        # Files are read back as 8-bit text, which UTF-16 is not.
+        assert stored == {"window.pyw": b"import tkinter\n", "app.rc": "ICON \u00e9".encode()}
 
     @pytest.mark.asyncio
     async def test_warnings_for_unsupported(self, tmp_mixed: Path, parser, fake_fs) -> None:

@@ -3,6 +3,7 @@
 """Shared upload utilities for directory and file uploading to VikingFS."""
 
 import asyncio
+import codecs
 import os
 import re
 from pathlib import Path
@@ -57,6 +58,51 @@ def is_text_file(file_path: Union[str, Path]) -> bool:
         )
     # Extensionless files: check against known text file names (case-insensitive).
     return p.name.upper() in _EXTENSIONLESS_TEXT_NAMES
+
+
+# Enough to tell text from a binary format without reading a large file whole.
+_SNIFFED_BYTES = 8192
+_UTF16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+# Text too, but the summary would send the key to a model.
+_PRIVATE_KEY_MARKS = (b"PRIVATE KEY-----", b"PuTTY-User-Key-File")
+
+
+def has_text_content(file_path: Union[str, Path]) -> bool:
+    """Return True when the file holds text, whatever its extension.
+
+    For files that :func:`is_text_file` doesn't know: no list names every
+    language, and one left out would be dropped without a word. Extensions known
+    to be binary stay out, and so do private keys.
+    """
+    p = Path(file_path)
+    if p.suffix.lower() in IGNORE_EXTENSIONS:
+        return False
+    try:
+        with p.open("rb") as file:
+            head = file.read(_SNIFFED_BYTES)
+    except OSError:
+        return False
+    if any(mark in head for mark in _PRIVATE_KEY_MARKS):
+        return False
+    if head.startswith(_UTF16_MARKS):
+        head = head.decode("utf-16", errors="ignore").encode()
+    # An 8-bit text can hold any byte from 128 up, but hardly a control character.
+    controls = sum(byte < 32 and byte not in b"\t\n\r\f\x1b" for byte in head)
+    return bool(head) and b"\x00" not in head and controls / len(head) <= 0.05
+
+
+def utf16_to_utf8(content: bytes) -> bytes:
+    """Convert text that starts with a UTF-16 mark; leave anything else alone.
+
+    VikingFS reads files back as 8-bit text. Other encodings are not guessed at,
+    because a wrong guess would spoil the stored file.
+    """
+    if not content.startswith(_UTF16_MARKS):
+        return content
+    try:
+        return content.decode("utf-16").encode("utf-8")
+    except UnicodeDecodeError:
+        return content
 
 
 def detect_and_convert_encoding(content: bytes, file_path: Union[str, Path] = "") -> bytes:
