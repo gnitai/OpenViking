@@ -13,6 +13,7 @@ from openviking.storage.transaction import NO_LOCK, LockLease, get_lock_manager
 from openviking.storage.viking_fs import get_viking_fs
 from openviking.telemetry.request_wait_tracker import get_request_wait_tracker
 from openviking.utils.model_retry import is_auth_api_error, is_out_of_tokens_api_error
+from openviking.utils.time_utils import format_iso8601, parse_iso_datetime
 from openviking_cli.utils import VikingURI
 from openviking_cli.utils.logger import get_logger
 
@@ -552,15 +553,24 @@ class SemanticDagExecutor:
             return None, None
 
     async def _has_vector(self, uri: str) -> bool:
-        """Whether the vector index has a record for ``uri``. False when the
-        lookup fails, so the caller re-embeds rather than leave a file unindexed."""
+        """Whether the vector index has a record of the file's present text.
+
+        A record carries the time its file was written. An older one is of
+        earlier text: embedding the new one failed. False when the lookup fails,
+        so the caller re-embeds rather than leave a file unindexed."""
         try:
             from openviking.server.dependencies import get_service
 
             manager = get_service().vikingdb_manager
             if manager is None:
                 return False
-            return await manager.fetch_by_uri(uri, ctx=self._ctx) is not None
+            record = await manager.fetch_by_uri(uri, ctx=self._ctx)
+            if not record or not record.get("updated_at"):
+                return False
+            stat = await self._viking_fs.stat(uri, ctx=self._ctx)
+            # Records keep milliseconds, storage may keep more.
+            written_at = format_iso8601(parse_iso_datetime(stat["modTime"]))
+            return format_iso8601(parse_iso_datetime(record["updated_at"])) >= written_at
         except Exception as e:
             logger.warning(f"Vector lookup failed for {uri}; re-embedding it: {e}")
             return False
@@ -599,7 +609,7 @@ class SemanticDagExecutor:
             if summary_dict is None and not self._summarize:
                 # Embedded from its own text. With no summary to show it was
                 # processed before, an unchanged file is skipped only if the
-                # index has its vector: a failed embedding leaves none.
+                # index has the vector of its present text: embedding it can fail.
                 if file_unchanged and await self._has_vector(file_path):
                     need_vectorize = False
                 summary_dict = {"name": file_name, "summary": ""}

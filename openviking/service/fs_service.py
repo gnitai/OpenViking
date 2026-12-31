@@ -19,7 +19,7 @@ from openviking.server.identity import RequestContext
 from openviking.storage.content_write import ContentWriteCoordinator
 from openviking.storage.viking_fs import VikingFS
 from openviking.utils.embedding_utils import vectorize_directory_meta
-from openviking_cli.exceptions import NotInitializedError
+from openviking_cli.exceptions import NotFoundError, NotInitializedError
 from openviking_cli.utils import VikingURI, get_logger
 
 logger = get_logger(__name__)
@@ -224,13 +224,23 @@ class FSService:
         """Read L0 abstract (.abstract.md)."""
         viking_fs = self._ensure_initialized()
         uri = validate_viking_uri(uri)
-        return await viking_fs.abstract(uri, ctx=ctx)
+        try:
+            return await viking_fs.abstract(uri, ctx=ctx)
+        except NotFoundError:
+            if not await viking_fs.exists(uri, ctx=ctx):
+                raise
+            return f"# {uri} [Directory abstract is not ready]"
 
     async def overview(self, uri: str, ctx: RequestContext) -> str:
         """Read L1 overview (.overview.md)."""
         viking_fs = self._ensure_initialized()
         uri = validate_viking_uri(uri)
-        return await viking_fs.overview(uri, ctx=ctx)
+        try:
+            return await viking_fs.overview(uri, ctx=ctx)
+        except NotFoundError:
+            if not await viking_fs.exists(uri, ctx=ctx):
+                raise
+            return f"# {uri}\n\n[Directory overview is not ready]"
 
     async def grep(
         self,

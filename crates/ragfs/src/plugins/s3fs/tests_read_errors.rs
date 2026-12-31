@@ -6,11 +6,14 @@ use std::collections::HashMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use super::client::S3Client;
-use crate::core::{ConfigValue, Error};
+use regex::Regex;
 
-/// A client whose S3 answers every request with this status and error code.
-async fn client_answered_with(status: &'static str, code: &'static str) -> S3Client {
+use super::client::S3Client;
+use super::S3FileSystem;
+use crate::core::{ConfigValue, Error, PluginConfig};
+
+/// Settings for an S3 that answers every request with this status and error code.
+async fn s3_answering(status: &'static str, code: &'static str) -> HashMap<String, ConfigValue> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
 
@@ -29,13 +32,25 @@ async fn client_answered_with(status: &'static str, code: &'static str) -> S3Cli
     });
 
     let text = |v: &str| ConfigValue::String(v.to_string());
-    let config = HashMap::from([
+    HashMap::from([
         ("bucket".to_string(), text("test")),
         ("endpoint".to_string(), text(&endpoint)),
         ("access_key_id".to_string(), text("test")),
         ("secret_access_key".to_string(), text("test")),
-    ]);
-    S3Client::new(&config).await.unwrap()
+    ])
+}
+
+async fn client_answered_with(status: &'static str, code: &'static str) -> S3Client {
+    S3Client::new(&s3_answering(status, code).await).await.unwrap()
+}
+
+async fn filesystem_answered_with(status: &'static str, code: &'static str) -> S3FileSystem {
+    let config = PluginConfig {
+        name: "s3fs".to_string(),
+        mount_path: "/s3".to_string(),
+        params: s3_answering(status, code).await,
+    };
+    S3FileSystem::new(&config).await.unwrap()
 }
 
 #[tokio::test]
@@ -57,4 +72,29 @@ async fn test_other_read_failures_stay_internal() {
         let error = client.get_object("dir/.overview.md").await.unwrap_err();
         assert!(matches!(error, Error::Internal(_)), "{code} got: {error:?}");
     }
+}
+
+#[tokio::test]
+async fn test_grep_skips_a_file_deleted_since_the_listing() {
+    // Lock files come and go while a folder is indexed.
+    let fs = filesystem_answered_with("404 Not Found", "NoSuchKey").await;
+    let listed = vec![("/dir/.path.ovlock".to_string(), 10)];
+
+    let found = fs
+        .grep_files_concurrent("/dir", listed, &Regex::new("x").unwrap(), None)
+        .await
+        .expect("a deleted file must not fail the whole search");
+    assert_eq!(found.count, 0);
+}
+
+#[tokio::test]
+async fn test_grep_still_reports_s3_failing() {
+    let fs = filesystem_answered_with("403 Forbidden", "AccessDenied").await;
+    let listed = vec![("/dir/a.md".to_string(), 10)];
+
+    let error = fs
+        .grep_files_concurrent("/dir", listed, &Regex::new("x").unwrap(), None)
+        .await
+        .err();
+    assert!(matches!(error, Some(Error::Internal(_))), "got: {error:?}");
 }

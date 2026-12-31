@@ -361,9 +361,14 @@ impl S3FileSystem {
                     }
 
                     let remaining = limit.saturating_sub(done);
-                    let matches = self
+                    let matches = match self
                         .grep_one_file(base_path, &path, file_size, re, remaining)
-                        .await?;
+                        .await
+                    {
+                        // Deleted since the listing: the search goes on without it.
+                        Err(Error::NotFound(_)) => return Ok(()),
+                        found => found?,
+                    };
 
                     let mut r = result.lock().unwrap();
                     for m in matches {

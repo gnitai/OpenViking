@@ -1328,7 +1328,7 @@ class VikingFS:
         uri: str,
         ctx: Optional[RequestContext] = None,
     ) -> str:
-        """Read directory's L0 summary (.abstract.md)."""
+        """Read directory's L0 summary (.abstract.md). Raises NotFoundError without one."""
         self._ensure_access(uri, ctx)
         path = self._uri_to_path(uri, ctx=ctx)
         try:
@@ -1347,13 +1347,10 @@ class VikingFS:
         try:
             content_bytes = self._handle_agfs_read(await self._async_agfs.read(file_path))
         except Exception as exc:
-            if not is_not_found_error(exc):
-                mapped = map_exception(exc, resource=uri)
-                if mapped is not None:
-                    raise mapped from exc
-                raise
-            # Fallback to default if .abstract.md doesn't exist
-            return f"# {uri} [Directory abstract is not ready]"
+            mapped = map_exception(exc, resource=f"{uri}/.abstract.md", resource_type="file")
+            if mapped is not None:
+                raise mapped from exc
+            raise
 
         if self._encryptor:
             real_ctx = self._ctx_or_default(ctx)
@@ -1366,7 +1363,7 @@ class VikingFS:
         uri: str,
         ctx: Optional[RequestContext] = None,
     ) -> str:
-        """Read directory's L1 overview (.overview.md)."""
+        """Read directory's L1 overview (.overview.md). Raises NotFoundError without one."""
         self._ensure_access(uri, ctx)
         path = self._uri_to_path(uri, ctx=ctx)
         try:
@@ -1385,13 +1382,10 @@ class VikingFS:
         try:
             content_bytes = self._handle_agfs_read(await self._async_agfs.read(file_path))
         except Exception as exc:
-            if not is_not_found_error(exc):
-                mapped = map_exception(exc, resource=uri)
-                if mapped is not None:
-                    raise mapped from exc
-                raise
-            # Fallback to default if .overview.md doesn't exist
-            return f"# {uri}\n\n[Directory overview is not ready]"
+            mapped = map_exception(exc, resource=f"{uri}/.overview.md", resource_type="file")
+            if mapped is not None:
+                raise mapped from exc
+            raise
 
         if self._encryptor:
             real_ctx = self._ctx_or_default(ctx)

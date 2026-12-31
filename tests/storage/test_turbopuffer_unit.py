@@ -211,16 +211,32 @@ class TestFilterCompilation(unittest.TestCase):
             ("Not", ("kind", "In", ["x"])),
         )
 
-    def test_dict_ranges(self):
+    def test_dict_range(self):
+        self.assertEqual(
+            self.adapter._compile_filter({"op": "range", "field": "score", "gte": 1, "lt": 5}),
+            ("And", [("score", "Gte", 1), ("score", "Lt", 5)]),
+        )
+
+    def test_dict_dates_are_compared_in_the_stored_form(self):
+        # Dates are stored as UTC text, so a bound in another zone or without
+        # the milliseconds would compare as the wrong moment.
         for op in ("range", "time_range"):
             with self.subTest(op=op):
                 self.assertEqual(
                     self.adapter._compile_filter(
-                        {"op": op, "field": "updated_at", "gte": "2026-01-01", "lte": "2026-01-02"}
+                        {
+                            "op": op,
+                            "field": "updated_at",
+                            "gte": "2026-02-01T00:00:00+05:30",
+                            "lte": "2026-02-02T00:00:00Z",
+                        }
                     ),
                     (
                         "And",
-                        [("updated_at", "Gte", "2026-01-01"), ("updated_at", "Lte", "2026-01-02")],
+                        [
+                            ("updated_at", "Gte", "2026-01-31T18:30:00.000Z"),
+                            ("updated_at", "Lte", "2026-02-02T00:00:00.000Z"),
+                        ],
                     ),
                 )
 
@@ -232,7 +248,7 @@ class TestFilterCompilation(unittest.TestCase):
 
     def test_dict_wrapped_with_the_account_filter(self):
         # The shape every query sends: the caller's dict AND-ed with the account.
-        since = {"op": "time_range", "field": "updated_at", "gte": "2026-01-01"}
+        since = {"op": "time_range", "field": "updated_at", "gte": "2026-01-01T00:00:00Z"}
         kind = {"op": "must", "field": "kind", "conds": ["email"]}
         self.assertEqual(
             self.adapter._compile_filter(
@@ -242,7 +258,7 @@ class TestFilterCompilation(unittest.TestCase):
                 "And",
                 [
                     ("account_id", "Eq", "7"),
-                    ("And", [("kind", "In", ["email"]), ("updated_at", "Gte", "2026-01-01")]),
+                    ("And", [("kind", "In", ["email"]), ("updated_at", "Gte", "2026-01-01T00:00:00.000Z")]),
                 ],
             ),
         )
@@ -261,6 +277,16 @@ class TestFilterCompilation(unittest.TestCase):
             {"op": "regex", "field": "tag", "pattern": "9$"},
             {"op": "must", "field": "uri", "conds": ["wfs://a"], "para": "-d=1"},
             {"field": "tag"},
+            {"op": "must", "field": "uri", "conds": []},
+            {"op": "must", "field": "kind", "conds": []},
+            {"op": "must_not", "field": "uri", "conds": []},
+            {"op": "must", "field": "uri"},
+            {"op": "and", "conds": []},
+            {"op": "or", "conds": [{}]},
+            {"op": "range", "field": "score", "min": 3},
+            {"op": "range", "field": "score", "gte": 1, "max": 3},
+            {"op": "range", "field": "score", "gte": None},
+            {"op": "time_range", "field": "updated_at", "gte": "yesterday"},
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.adapter._compile_filter(bad)
