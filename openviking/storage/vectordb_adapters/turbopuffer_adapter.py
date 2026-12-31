@@ -23,12 +23,15 @@ from openviking.storage.vectordb.collection.turbopuffer_collection import (
     _build_client,
     get_or_create_turbopuffer_collection,
 )
+from openviking.utils.time_utils import format_iso8601, parse_iso_datetime
 from openviking_cli.utils import get_logger
 
 from .base import CollectionAdapter
 
 logger = get_logger(__name__)
 
+
+_DATE_FIELD_NAMES = {"created_at", "updated_at"}
 
 _DISTANCE_MAP = {
     "cosine": "cosine_distance",
@@ -253,11 +256,13 @@ class TurbopufferCollectionAdapter(CollectionAdapter):
         """Compile a FilterExpr into Turbopuffer's tuple-shaped filter form."""
         if expr is None:
             return None
-        if isinstance(expr, dict):
-            # Caller passed a raw TP-shaped filter; pass through.
-            return expr
         if isinstance(expr, RawDSL):
-            return expr.payload
+            expr = expr.payload
+            if not isinstance(expr, dict):
+                # Already in Turbopuffer's own form.
+                return expr
+        if isinstance(expr, dict):
+            return self._compile_dict_filter(expr)
         if isinstance(expr, And):
             conds = [c for c in (self._compile_filter(c) for c in expr.conds) if c]
             if not conds:
@@ -321,6 +326,55 @@ class TurbopufferCollectionAdapter(CollectionAdapter):
             suffix = "/*" * expr.depth
             return (expr.field, "Glob", f"{prefix}{suffix}")
         raise TypeError(f"Unsupported filter expr type: {type(expr)!r}")
+
+    def _compile_dict_filter(self, payload: Dict[str, Any]) -> Any:
+        """Compile a VikingDB dict filter, which Turbopuffer refuses as it is.
+
+        Raises on a condition it can't express or that says nothing: leaving it
+        out would return records the caller excluded.
+        """
+        if not payload:
+            return None
+        op = payload.get("op")
+        conds = payload.get("conds")
+        if op in ("and", "or") and conds and all(conds):
+            return self._compile_filter(And(conds) if op == "and" else Or(conds))
+        if op in ("must", "must_not") and conds and "para" not in payload:
+            must = self._compile_filter(self._must_expr(payload["field"], conds))
+            return must if op == "must" else ("Not", must)
+        if op in ("range", "time_range"):
+            return self._compile_filter(self._range_expr(payload))
+        if op == "contains":
+            return self._compile_filter(Contains(payload["field"], payload["substring"]))
+        raise ValueError(f"Turbopuffer can't express this filter: {payload!r}")
+
+    def _must_expr(self, field: str, values: List[Any]) -> FilterExpr:
+        if field not in self._URI_FIELD_NAMES:
+            return In(field, values)
+        # VikingDB reads a path without a depth as the node and its subtree.
+        return Or(
+            [
+                scope
+                for value in values
+                for scope in (PathScope(field, value, depth=0), PathScope(field, value))
+            ]
+        )
+
+    def _range_expr(self, payload: Dict[str, Any]) -> FilterExpr:
+        field = payload["field"]
+        bounds = {
+            key: value
+            for key, value in payload.items()
+            if key not in ("op", "field") and value is not None
+        }
+        if not bounds or not bounds.keys() <= {"gte", "gt", "lte", "lt"}:
+            raise ValueError(f"Turbopuffer can't express this filter: {payload!r}")
+        if payload["op"] == "time_range" or field in _DATE_FIELD_NAMES:
+            # Dates are stored, and compared, as UTC text.
+            bounds = {
+                key: format_iso8601(parse_iso_datetime(value)) for key, value in bounds.items()
+            }
+        return Range(field, **bounds)
 
     def _encode_field_value(self, field: str, value: Any) -> Any:
         if field in self._URI_FIELD_NAMES and isinstance(value, str):

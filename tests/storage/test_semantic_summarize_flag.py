@@ -18,6 +18,7 @@ from openviking.storage.queuefs.semantic_processor import SemanticProcessor
 from openviking_cli.session.user_id import UserIdentifier
 
 ROOT = "wfs://resources/technical-docs/team-docs"
+WRITTEN_AT = "2026-01-02T10:00:00.123456789+00:00"
 TREE = {
     ROOT: [
         {"name": "Setup.md", "isDir": False},
@@ -48,6 +49,9 @@ class _FakeVikingFS:
 
     async def ls(self, uri, ctx=None):
         return self._tree.get(uri, [])
+
+    async def stat(self, uri, ctx=None):
+        return {"modTime": WRITTEN_AT}
 
     async def write_file(self, path, content, ctx=None):
         self.writes.append((path, content))
@@ -192,13 +196,14 @@ async def test_parent_refresh_skipped_when_not_summarizing(monkeypatch):
 # before, the index is the only record of it.
 
 
-def _index_holding(monkeypatch, indexed):
-    """The vector index has records for ``indexed`` only; returns the looked-up URIs."""
+def _index_holding(monkeypatch, indexed, updated_at="2026-01-02T10:00:00.123Z"):
+    """The vector index has records for ``indexed`` only; returns the looked-up URIs.
+    A record carries the time its file was written, to the millisecond."""
     lookups = []
 
     async def fetch_by_uri(uri, ctx=None):
         lookups.append(uri)
-        return {"uri": uri} if uri in indexed else None
+        return {"uri": uri, "updated_at": updated_at} if uri in indexed else None
 
     service = MagicMock()
     service.vikingdb_manager.fetch_by_uri = fetch_by_uri
@@ -242,6 +247,19 @@ async def test_unchanged_file_with_a_vector_is_not_re_embedded(monkeypatch):
     assert _embedded(processor) == [f"{ROOT}/Setup.md"]
     # The changed file is embedded without asking the index.
     assert lookups == [f"{ROOT}/Architecture.md"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("updated_at", ["2026-01-02T09:00:00.000Z", None])
+async def test_unchanged_file_with_a_vector_of_older_text_is_embedded(monkeypatch, updated_at):
+    # The file was replaced earlier, and embedding its new text failed.
+    _index_holding(monkeypatch, indexed={f"{ROOT}/Architecture.md"}, updated_at=updated_at)
+    processor = _RecordingProcessor()
+    executor, _ = _executor(monkeypatch, processor, summarize=False, **_refresh_listing("Setup.md"))
+
+    await _run_and_vectorize(executor)
+
+    assert _embedded(processor) == [f"{ROOT}/Architecture.md", f"{ROOT}/Setup.md"]
 
 
 @pytest.mark.asyncio

@@ -306,7 +306,7 @@ class _SingleAccountBackend:
     async def fetch_by_uri(self, uri: str) -> Optional[Dict[str, Any]]:
         try:
             records = await self.query(
-                filter={"op": "must", "field": "uri", "conds": [uri]},
+                filter=Eq("uri", uri),
                 limit=2,
                 output_fields=FETCH_BY_URI_OUTPUT_FIELDS,
             )
