@@ -16,7 +16,7 @@ from typing import List, Optional, Set, Union
 
 from openviking.parse.gitignore import GitignoreMatcher
 from openviking.parse.parsers.constants import IGNORE_DIRS
-from openviking.parse.parsers.upload_utils import is_text_file
+from openviking.parse.parsers.upload_utils import has_text_content, is_text_file
 from openviking.parse.registry import ParserRegistry, get_registry
 from openviking_cli.exceptions import UnsupportedDirectoryFilesError
 from openviking_cli.utils.logger import get_logger
@@ -163,12 +163,13 @@ def _classify_file(
     """
     Classify a single file as CLASS_PROCESSABLE or CLASS_UNSUPPORTED.
 
-    Processable: ParserRegistry has a parser, or is_text_file (code/config/docs).
+    Processable: ParserRegistry has a parser, is_text_file (code/config/docs), or
+    an unlisted extension with text inside.
     """
     # Normal classification logic
     if registry.get_parser_for_file(file_path) is not None:
         return CLASS_PROCESSABLE
-    if is_text_file(file_path):
+    if is_text_file(file_path) or has_text_content(file_path):
         return CLASS_PROCESSABLE
     return CLASS_UNSUPPORTED
 
@@ -190,7 +191,7 @@ def scan_directory(
       (e.g. include="*.pdf,*.md"). If exclude is set, files matching any exclude pattern are
       skipped (e.g. exclude="drafts/" for path prefix, or "*.tmp" for name glob).
     - Classifies remaining files:
-      - processable: ParserRegistry has a parser, or is_text_file (code/docs/config)
+      - processable: ParserRegistry has a parser, is_text_file (code/docs/config), or text inside
       - unsupported: everything else
 
     Args:

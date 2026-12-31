@@ -28,6 +28,7 @@ from openviking.parse.base import (
 )
 from openviking.parse.parsers.base_parser import BaseParser
 from openviking.parse.parsers.media.constants import MEDIA_EXTENSIONS
+from openviking.parse.parsers.upload_utils import utf16_to_utf8
 from openviking_cli.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -428,7 +429,7 @@ class DirectoryParser(BaseParser):
                 return False
         else:
             try:
-                content = src_file.read_bytes()
+                content = utf16_to_utf8(src_file.read_bytes())
                 if preserve_structure:
                     dst_uri = f"{target_uri}/{rel_path}"
                 else:
