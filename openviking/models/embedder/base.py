@@ -15,7 +15,12 @@ from openviking.utils.embedding_input import (
     resolve_embedding_max_input_tokens,
     truncate_embedding_input,
 )
-from openviking.utils.model_retry import retry_async, retry_sync
+from openviking.utils.model_retry import (
+    ERROR_CLASS_INPUT_TOO_LARGE,
+    classify_api_error,
+    retry_async,
+    retry_sync,
+)
 from openviking_cli.utils import get_logger
 
 T = TypeVar("T")
@@ -59,6 +64,28 @@ async def embed_compat(
     embedding_input = embedder.prepare_embedding_input(text)
     with bind_telemetry_stage(stage):
         return await embedder.embed_async(embedding_input, is_query=is_query)
+
+
+# A model that refuses less than this isn't refusing it for its size.
+_MIN_CHARS_TO_HALVE = 2_000
+
+
+async def embed_to_fit(embedder: "EmbedderBase", text: str) -> "EmbedResult":
+    """Embed a stored text, from its start only if the model finds it too long.
+
+    The input guard estimates tokens from the length, which is too low for dense
+    text such as a lockfile. A file found by its start beats one never found.
+    """
+    while True:
+        try:
+            return await embed_compat(embedder, text, is_query=False)
+        except Exception as e:
+            is_too_long = classify_api_error(e) == ERROR_CLASS_INPUT_TOO_LARGE
+            if not is_too_long or len(text) < _MIN_CHARS_TO_HALVE:
+                raise
+            # The guard may have cut it already: halve what was really sent.
+            text = embedder.prepare_embedding_input(text)
+            text = text[: len(text) // 2]
 
 
 async def embed_batch_compat(

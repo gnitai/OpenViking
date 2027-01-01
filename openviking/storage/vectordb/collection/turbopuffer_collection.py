@@ -482,8 +482,10 @@ class TurbopufferCollection(ICollection):
                 filters=filters,
                 aggregate_by={"_total": ("Count",)},
             )
-        except Exception:
-            logger.exception("Turbopuffer aggregate_data failed")
+        except Exception as exc:
+            # No namespace yet: nothing was ever written for this project.
+            if not isinstance(exc, _import_turbopuffer().NotFoundError):
+                logger.exception("Turbopuffer aggregate_data failed")
             return AggregateResult(agg={}, op=op, field=field)
         agg = getattr(response, "aggregations", None) or {}
         if not isinstance(agg, dict):

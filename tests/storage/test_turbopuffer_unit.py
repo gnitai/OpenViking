@@ -352,6 +352,27 @@ class TestUpsertAndSchemaApply(unittest.TestCase):
         call_kwargs = self.ns_mock.query.call_args.kwargs
         self.assertEqual(call_kwargs["aggregate_by"], {"_total": ("Count",)})
 
+    def test_count_of_a_project_with_nothing_indexed_is_zero_and_no_error(self):
+        # Turbopuffer creates a namespace at its first write.
+        class NotFoundError(Exception):
+            pass
+
+        self.adapter.create_collection(
+            name="test_ns",
+            schema={"Fields": []},
+            distance="cosine",
+            sparse_weight=0.0,
+            index_name="default",
+        )
+        self.ns_mock.query.side_effect = NotFoundError("namespace 'x' was not found")
+        module = "openviking.storage.vectordb.collection.turbopuffer_collection"
+        with (
+            patch(f"{module}._import_turbopuffer", lambda: SimpleNamespace(NotFoundError=NotFoundError)),
+            patch(f"{module}.logger") as logger,
+        ):
+            self.assertEqual(self.adapter.count(), 0)
+        logger.exception.assert_not_called()
+
     def test_query_top_k_clamped_to_tp_max(self):
         # base.delete(filter=...) issues query(limit=100000); top_k must be clamped
         # to TP's 10k ceiling instead of erroring the query → silent empty result.

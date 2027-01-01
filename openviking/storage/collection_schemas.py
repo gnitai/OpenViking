@@ -16,7 +16,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from openviking.models.embedder.base import EmbedResult, embed_compat
+from openviking.models.embedder.base import EmbedResult, embed_to_fit
 from openviking.models.llm_credentials import (
     bind_llm_feature,
     bind_llm_user_id,
@@ -589,8 +589,8 @@ class TextEmbeddingHandler(DequeueHandlerBase):
                         creds_token = bind_llm_user_id(embedding_msg.llm_user_id)
                         feature_token = bind_llm_feature(embedding_msg.llm_feature)
                         try:
-                            result: EmbedResult = await embed_compat(
-                                embedder, embedding_msg.message, is_query=False
+                            result: EmbedResult = await embed_to_fit(
+                                embedder, embedding_msg.message
                             )
                         finally:
                             reset_llm_feature(feature_token)
