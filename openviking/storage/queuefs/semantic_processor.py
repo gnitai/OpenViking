@@ -58,7 +58,11 @@ from openviking.utils.circuit_breaker import (
     CircuitBreakerOpen,
     classify_api_error,
 )
-from openviking.utils.model_retry import ERROR_CLASS_INPUT_TOO_LARGE, ERROR_CLASS_PERMANENT
+from openviking.utils.model_retry import (
+    ERROR_CLASS_INPUT_TOO_LARGE,
+    ERROR_CLASS_PERMANENT,
+    is_out_of_tokens_api_error,
+)
 from openviking_cli.session.user_id import UserIdentifier
 from openviking_cli.utils import VikingURI
 from openviking_cli.utils.config import get_openviking_config
@@ -1413,10 +1417,13 @@ class SemanticProcessor(DequeueHandlerBase):
             return overview.strip()
 
         except Exception as e:
-            logger.error(
-                f"Failed to generate overview for {dir_uri}: {e}",
-                exc_info=True,
-            )
+            if is_out_of_tokens_api_error(e):
+                logger.warning(f"Out of indexing tokens: no overview for {dir_uri}")
+            else:
+                logger.error(
+                    f"Failed to generate overview for {dir_uri}: {e}",
+                    exc_info=True,
+                )
             return f"# {dir_uri.split('/')[-1]}\n\n[Directory overview is not generated]"
 
     async def _batched_generate_overview(
